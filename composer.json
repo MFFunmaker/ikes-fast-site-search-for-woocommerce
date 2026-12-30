@@ -1,0 +1,36 @@
+{
+    "name": "mffunmaker/fast-site-search-for-woocommerce",
+    "type": "wordpress-plugin",
+    "license": "GPL-2.0-or-later",
+    "require": {
+        "php": ">=8.3"
+    },
+    "require-dev": {
+        "dealerdirect/phpcodesniffer-composer-installer": "^1.2",
+        "pestphp/pest": "^4.0",
+        "phpcompatibility/phpcompatibility-wp": "^3.0@alpha",
+        "wp-coding-standards/wpcs": "^3.4"
+    },
+    "autoload": {
+        "psr-4": {
+            "FastSiteSearchForWoocommerce\\": "src/"
+        }
+    },
+    "minimum-stability": "alpha",
+    "prefer-stable": true,
+    "config": {
+        "allow-plugins": {
+            "dealerdirect/phpcodesniffer-composer-installer": true,
+            "pestphp/pest-plugin": true
+        },
+        "platform": {
+            "php": "8.3.0"
+        },
+        "sort-packages": true
+    },
+    "scripts": {
+        "lint": "phpcs",
+        "fix": "phpcbf",
+        "test": "pest"
+    }
+}

@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Builds dist/fast-site-search-for-woocommerce/ and dist/fast-site-search-for-woocommerce.zip, which hold exactly what wordpress.org gets.
+# Usage: bin/build [version]   With a version, fails unless the plugin is at that version.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+slug=fast-site-search-for-woocommerce
+version=$(sed -nE 's/^ \* Version: +([^ ]+) *$/\1/p' "$slug.php")
+constant=$(sed -nE "s/^const VERSION = '(.*)';$/\1/p" "$slug.php")
+stable=$(sed -nE 's/^Stable tag: +([^ ]+) *$/\1/p' readme.txt)
+
+fail() { echo "bin/build: $1" >&2; exit 1; }
+[ -n "$version" ] || fail "no Version header in $slug.php"
+[ "$constant" = "$version" ] || fail "VERSION is '$constant' but the Version header is '$version'"
+[ "$stable" = "$version" ] || fail "the Stable tag in readme.txt is '$stable' but the Version header is '$version'"
+grep -qxF "= $version =" readme.txt || fail "readme.txt has no changelog entry for $version"
+[ "${1:-$version}" = "$version" ] || fail "asked to build $1 but the plugin is at $version"
+
+if [ -f package.json ]; then
+	npm ci
+	npm run build
+fi
+
+rm -rf dist
+mkdir -p "dist/$slug"
+rsync -a --exclude-from=.distignore ./ "dist/$slug/"
+(cd dist && zip -qrX "$slug.zip" "$slug")
+echo "Built dist/$slug.zip ($version)"

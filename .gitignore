@@ -1,0 +1,6 @@
+/dist
+/node_modules
+/vendor
+/.idea
+/.phpunit.cache
+.DS_Store
