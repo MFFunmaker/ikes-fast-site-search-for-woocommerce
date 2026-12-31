@@ -1,0 +1,210 @@
+<?php
+
+namespace FastSiteSearchForWoocommerce\Searching\WordPress;
+
+use WP_Query;
+
+/**
+ * All products that a search finds, for whatever has to count or to narrow them down.
+ */
+final class FoundProducts {
+
+	/**
+	 * Marks the search of is_found(). It asks for no order, but another plugin can set one for every search. Without the
+	 * mark, code_first() would then search again and again.
+	 */
+	private const string FOR_ONE_PRODUCT = 'fast_site_search_for_woocommerce_for_one_product';
+
+	/**
+	 * For a search whose order doesn't matter. Fast Site Search sorts by this when a search asks for no order. But many shops
+	 * add something to the order of every query, to show sold-out products last, and that breaks a statement without one.
+	 */
+	private const string ANY_ORDER = 'ID';
+
+	/** @var array<string, list<int>|null> By search, because several filters of a page ask for the same. */
+	private array $found = array();
+
+	/**
+	 * What Fast Site Search finds.
+	 *
+	 * @param bool                 $best_first    Whether to give the best first. Then there can also be products with only
+	 *                                            some of the words, at the end.
+	 * @param array<string, mixed> $more          More conditions of WP_Query, such as the category of the page.
+	 * @param bool                 $with_sold_out Whether to find products too that the shop hides because they are sold out.
+	 *
+	 * @return list<int>|null Null when Fast Site Search doesn't answer such a search.
+	 */
+	public function all( string $words, bool $best_first, array $more, bool $with_sold_out = false ): ?array {
+		return $this->ask_once( array( 'orderby' => $best_first ? 'relevance' : self::ANY_ORDER ) + self::search( $words, $with_sold_out ) + $more );
+	}
+
+	/**
+	 * What WordPress finds on the pages of the shop, the best first.
+	 *
+	 * @param array<string, mixed> $more See all().
+	 *
+	 * @return list<int>
+	 */
+	public function by_wordpress( string $words, array $more, bool $with_sold_out ): array {
+		$search = array( 'has_password' => false ) + self::search( $words, $with_sold_out ) + $more;
+
+		return array_map( intval( ... ), ( new WP_Query() )->query( $search ) );
+	}
+
+	/**
+	 * Whether Fast Site Search answers a search for these words. This takes no search.
+	 */
+	public function is_answered( string $words ): bool {
+		// Without a letter or a digit there is no word in it. Then WordPress answers after all.
+		return preg_match( '/[\p{L}\p{N}]/u', $words ) && self::ask_index( self::search( $words, true ), finds: false ) !== null;
+	}
+
+	/**
+	 * Puts the product with exactly the typed code or barcode before all others. Its spare parts are named after it, so
+	 * they often have more to do with these words.
+	 *
+	 * @param string $order The order of a search for the best first, as WordPress writes it.
+	 */
+	public static function code_first( string $order, WP_Query $search ): string {
+		$code = trim( (string) $search->get( 's' ) );
+
+		if ( $order === '' || $code === '' || $search->get( self::FOR_ONE_PRODUCT ) || ! array_intersect( (array) $search->get( 'post_type' ), array( '', 'any', 'product' ) ) ) {
+			return $order;
+		}
+
+		$id = (int) wc_get_product_id_by_sku( $code );
+
+		// All barcodes have at least eight digits, maybe with dashes, and some end with an X. Older versions of WooCommerce
+		// read a whole table to find one, so nothing else is looked up.
+		if ( ! $id && preg_match( '/^[\d-]{8,}X?$/i', $code ) ) {
+			$id = (int) wc_get_product_id_by_global_unique_id( $code );
+		}
+
+		// A variation is shown by its product.
+		$product = $id && get_post_type( $id ) === 'product_variation' ? (int) wp_get_post_parent_id( $id ) : $id;
+
+		return $product && self::is_found( $product, $code ) ? "{$GLOBALS['wpdb']->posts}.ID = $product DESC, $order" : $order;
+	}
+
+	/**
+	 * Whether visitors find this product by this code. Where they don't, nothing may change for the others either. That
+	 * would give away that there is such a code.
+	 */
+	private static function is_found( int $product, string $code ): bool {
+		$search = array(
+			self::FOR_ONE_PRODUCT => true,
+			'post__in'            => array( $product ),
+			'orderby'             => self::ANY_ORDER,
+		);
+
+		return (bool) ( new WP_Query() )->query( $search + self::search( $code, false ) );
+	}
+
+	/**
+	 * @param list<int>    $product_ids
+	 * @param array<mixed> $wanted      Only some of these, if there are any.
+	 * @param array<mixed> $unwanted    None of these.
+	 * @param bool         $as_wanted   Whether to give them in the order of the wanted ones.
+	 *
+	 * @return non-empty-list<int> For WP_Query, which takes an empty list for no condition.
+	 */
+	public static function narrowed( array $product_ids, array $wanted, array $unwanted, bool $as_wanted = false ): array {
+		if ( $wanted ) {
+			$product_ids = $as_wanted ? array_intersect( $wanted, $product_ids ) : array_intersect( $product_ids, $wanted );
+		}
+
+		$product_ids = array_values( array_diff( $product_ids, $unwanted ) );
+
+		return $product_ids ? $product_ids : array( 0 );
+	}
+
+	/**
+	 * What the pages of the shop leave out of a search. Hidden products are not in the index either, but it can be some
+	 * minutes behind.
+	 *
+	 * @param bool $with_sold_out See all().
+	 *
+	 * @return array<string, mixed> A condition for the "tax_query" of WP_Query.
+	 */
+	public static function not_hidden( bool $with_sold_out ): array {
+		$hides_sold_out = ! $with_sold_out && get_option( 'woocommerce_hide_out_of_stock_items' ) === 'yes';
+
+		return array(
+			'taxonomy' => 'product_visibility',
+			'field'    => 'name',
+			'terms'    => array( 'exclude-from-search', ...( $hides_sold_out ? array( 'outofstock' ) : array() ) ),
+			'operator' => 'NOT IN',
+		);
+	}
+
+	/**
+	 * @return array<string, mixed>
+	 */
+	private static function search( string $words, bool $with_sold_out ): array {
+		return array(
+			// WP_Query expects slashes, as WordPress adds them to what is in an address, and takes them away.
+			's'             => wp_slash( $words ),
+			'post_type'     => 'product',
+			// As the pages of the shop. Another plugin can have a public status of its own, such as "discontinued".
+			'post_status'   => array_values( get_post_stati( array( 'public' => true ) ) ),
+			'fields'        => 'ids',
+			// Some themes set how many posts are on a page of results, whatever the query is for. This wins.
+			'nopaging'      => true,
+			'no_found_rows' => true,
+			// With plain links, the address of a shop on the front page has the ID of that page.
+			'page_id'       => '',
+			'tax_query'     => array( self::not_hidden( $with_sold_out ) ), // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_tax_query -- The page has the same condition.
+		);
+	}
+
+	/**
+	 * @param array<string, mixed> $search
+	 *
+	 * @return list<int>|null See ask_index().
+	 */
+	private function ask_once( array $search ): ?array {
+		$key = get_current_blog_id() . wp_json_encode( $search );
+
+		if ( ! array_key_exists( $key, $this->found ) ) {
+			$this->found[ $key ] = self::ask_index( $search );
+		}
+
+		return $this->found[ $key ];
+	}
+
+	/**
+	 * @param array<string, mixed> $search
+	 * @param bool                 $finds  Whether to search, or only to see whether it would be answered.
+	 *
+	 * @return list<int>|null
+	 */
+	private static function ask_index( array $search, bool $finds = true ): ?array {
+		$query       = new WP_Query();
+		$is_answered = false;
+		$listen      = static function ( mixed $answers, WP_Query $asked ) use ( $query, $finds, &$is_answered ): mixed {
+			if ( $asked !== $query ) {
+				return $answers;
+			}
+
+			$is_answered = (bool) $answers;
+
+			return $is_answered && $finds;
+		};
+		// Then WordPress would search itself, which takes long and is of no use here.
+		$stop = static function ( mixed $posts, WP_Query $asked ) use ( $query, $finds, &$is_answered ): mixed {
+			return $asked === $query && ! ( $finds && $is_answered ) ? array() : $posts;
+		};
+
+		add_filter( 'fast_site_search_answers', $listen, PHP_INT_MAX, 2 );
+		add_filter( 'posts_pre_query', $stop, PHP_INT_MAX, 2 );
+
+		try {
+			$product_ids = $query->query( $search );
+		} finally {
+			remove_filter( 'fast_site_search_answers', $listen, PHP_INT_MAX );
+			remove_filter( 'posts_pre_query', $stop, PHP_INT_MAX );
+		}
+
+		return $is_answered ? array_map( intval( ... ), $product_ids ) : null;
+	}
+}

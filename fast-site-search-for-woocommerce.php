@@ -1,14 +1,17 @@
 <?php
 /**
- * Plugin Name:       Fast Site Search for WooCommerce
- * Description:       Finds products by barcode, variation code, attribute and review, and keeps shop filters right, as fast as Fast Site Search.
- * Version:           0.1.0
- * Requires at least: 6.5
- * Requires PHP:      8.3
- * Author:            Isaac Borup
- * License:           GPL-2.0-or-later
- * License URI:       https://www.gnu.org/licenses/gpl-2.0.html
- * Text Domain:       fast-site-search-for-woocommerce
+ * Plugin Name:          Fast Site Search for WooCommerce
+ * Description:          Finds products by barcode, variation code, attribute and review, and keeps shop filters right, as fast as Fast Site Search.
+ * Version:              0.1.0
+ * Requires at least:    6.7
+ * Requires PHP:         8.3
+ * Requires Plugins:     fast-site-search, woocommerce
+ * WC requires at least: 10.3
+ * WC tested up to:      11.4
+ * Author:               Isaac Borup
+ * License:              GPL-2.0-or-later
+ * License URI:          https://www.gnu.org/licenses/gpl-2.0.html
+ * Text Domain:          fast-site-search-for-woocommerce
  *
  * @package FastSiteSearchForWoocommerce
  */
@@ -33,4 +36,4 @@ spl_autoload_register(
 	}
 );
 
-( new Plugin() )->boot();
+( new Plugin() )->boot( __FILE__ );
