@@ -1,8 +1,8 @@
 <?php
 
-namespace FastSiteSearchForWoocommerce\Products\Infrastructure;
+namespace IkesFastSiteSearchForWoocommerce\Products\Infrastructure;
 
-use FastSiteSearchForWoocommerce\Products\Domain\ShownAttributes;
+use IkesFastSiteSearchForWoocommerce\Products\Domain\ShownAttributes;
 use RuntimeException;
 
 /**
@@ -236,7 +236,7 @@ final readonly class ProductTexts {
 		$rows = $wpdb->get_results( $wpdb->prepare( $sql, $values ) );
 
 		if ( $wpdb->last_error !== '' ) {
-			throw new RuntimeException( esc_html( "Fast Site Search for WooCommerce: $wpdb->last_error" ) );
+			throw new RuntimeException( esc_html( "Ike's Fast Site Search for WooCommerce: $wpdb->last_error" ) );
 		}
 
 		return $rows;

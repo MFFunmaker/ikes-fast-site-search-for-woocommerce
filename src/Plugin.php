@@ -1,14 +1,14 @@
 <?php
 
-namespace FastSiteSearchForWoocommerce;
+namespace IkesFastSiteSearchForWoocommerce;
 
 use Automattic\WooCommerce\Utilities\FeaturesUtil;
 use Closure;
-use FastSiteSearchForWoocommerce\Products\Infrastructure\ProductTexts;
-use FastSiteSearchForWoocommerce\Products\WordPress\ProductChanges;
-use FastSiteSearchForWoocommerce\Searching\WordPress\FoundProducts;
-use FastSiteSearchForWoocommerce\Searching\WordPress\ProductFilters;
-use FastSiteSearchForWoocommerce\Searching\WordPress\StoreApi;
+use IkesFastSiteSearchForWoocommerce\Products\Infrastructure\ProductTexts;
+use IkesFastSiteSearchForWoocommerce\Products\WordPress\ProductChanges;
+use IkesFastSiteSearchForWoocommerce\Searching\WordPress\FoundProducts;
+use IkesFastSiteSearchForWoocommerce\Searching\WordPress\ProductFilters;
+use IkesFastSiteSearchForWoocommerce\Searching\WordPress\StoreApi;
 use Throwable;
 use WP_Comment;
 use WP_Post;
@@ -26,7 +26,7 @@ final readonly class Plugin {
 	private const string WOOCOMMERCE      = '10.3';
 
 	/** Has a product read again that got more than one review within an hour. */
-	public const string REVIEWS_EVENT = 'fast_site_search_for_woocommerce_reviews';
+	public const string REVIEWS_EVENT = 'ikes_fast_site_search_for_woocommerce_reviews';
 
 	/** Custom fields of products and variations that are in the index, or decide what is in it. */
 	private const array CUSTOM_FIELDS = array( '_sku', '_global_unique_id', '_variation_description', '_price', '_product_attributes' );
@@ -44,7 +44,7 @@ final readonly class Plugin {
 	private const string FOR_MANAGERS = '#^/wc(/v\d+|-analytics)/products$#';
 
 	/** Marks the query of a block for which an owner has chosen products by a word. */
-	private const string CHOSEN = 'fast_site_search_for_woocommerce_chosen';
+	private const string CHOSEN = 'ikes_fast_site_search_for_woocommerce_chosen';
 
 	public function boot( string $file ): void {
 		add_action(
@@ -62,7 +62,7 @@ final readonly class Plugin {
 		add_action(
 			'plugins_loaded',
 			function (): void {
-				if ( self::has( 'FastSiteSearch\VERSION', self::FAST_SITE_SEARCH ) && self::has( 'WC_VERSION', self::WOOCOMMERCE ) ) {
+				if ( self::has( 'IkesFastSiteSearch\VERSION', self::FAST_SITE_SEARCH ) && self::has( 'WC_VERSION', self::WOOCOMMERCE ) ) {
 					$this->start();
 				} else {
 					add_action( 'load-plugins.php', fn () => add_action( 'all_admin_notices', self::say_what_is_missing( ... ) ) );
@@ -94,9 +94,9 @@ final readonly class Plugin {
 		$texts = self::once( fn () => new ProductTexts() );
 
 		// Another plugin can forget to return something here. This one goes on then, as Fast Site Search does.
-		add_filter( 'fast_site_search_added_fields', static fn ( mixed $fields ) => (array) $fields + self::fields() );
-		add_filter( 'fast_site_search_post_ids', static fn ( mixed $post_ids ) => $texts()->searchable( (array) $post_ids ) );
-		add_filter( 'fast_site_search_batch_fields', static fn ( mixed $fields, array $post_ids ) => $texts()->add( (array) $fields, $post_ids ), 10, 2 );
+		add_filter( 'ikes_fast_site_search_added_fields', static fn ( mixed $fields ) => (array) $fields + self::fields() );
+		add_filter( 'ikes_fast_site_search_post_ids', static fn ( mixed $post_ids ) => $texts()->searchable( (array) $post_ids ) );
+		add_filter( 'ikes_fast_site_search_batch_fields', static fn ( mixed $fields, array $post_ids ) => $texts()->add( (array) $fields, $post_ids ), 10, 2 );
 	}
 
 	/**
@@ -105,26 +105,26 @@ final readonly class Plugin {
 	private static function fields(): array {
 		$fields = array(
 			'product_variation_codes'        => array(
-				'label'  => static fn () => __( 'Codes of variations (SKU)', 'fast-site-search-for-woocommerce' ),
+				'label'  => static fn () => __( 'Codes of variations (SKU)', 'ikes-fast-site-search-for-woocommerce' ),
 				'weight' => 5,
 			),
 			'product_barcodes'               => array(
-				'label'  => static fn () => __( 'Barcodes (GTIN, UPC, EAN, ISBN)', 'fast-site-search-for-woocommerce' ),
+				'label'  => static fn () => __( 'Barcodes (GTIN, UPC, EAN, ISBN)', 'ikes-fast-site-search-for-woocommerce' ),
 				'weight' => 5,
 			),
 			'product_attributes'             => array(
-				'label'  => static fn () => __( 'Product attributes', 'fast-site-search-for-woocommerce' ),
+				'label'  => static fn () => __( 'Product attributes', 'ikes-fast-site-search-for-woocommerce' ),
 				'weight' => 3,
 			),
 			'product_variation_descriptions' => array(
-				'label'  => static fn () => __( 'Descriptions of variations', 'fast-site-search-for-woocommerce' ),
+				'label'  => static fn () => __( 'Descriptions of variations', 'ikes-fast-site-search-for-woocommerce' ),
 				'weight' => 1,
 			),
 		);
 
 		if ( wc_reviews_enabled() ) {
 			$fields['product_reviews'] = array(
-				'label'  => static fn () => __( 'Product reviews', 'fast-site-search-for-woocommerce' ),
+				'label'  => static fn () => __( 'Product reviews', 'ikes-fast-site-search-for-woocommerce' ),
 				'weight' => 1,
 			);
 		}
@@ -296,7 +296,7 @@ final readonly class Plugin {
 		);
 
 		add_filter(
-			'fast_site_search_answers',
+			'ikes_fast_site_search_answers',
 			static function ( mixed $answers, WP_Query $query ) use ( &$is_for_managers ): bool {
 				return $answers && ! $is_for_managers && ! $query->get( self::CHOSEN );
 			},
@@ -349,7 +349,7 @@ final readonly class Plugin {
 			esc_html(
 				sprintf(
 					/* translators: 1: a version of Fast Site Search, 2: a version of WooCommerce. */
-					__( 'Fast Site Search for WooCommerce does nothing yet. It needs Fast Site Search %1$s or newer and WooCommerce %2$s or newer.', 'fast-site-search-for-woocommerce' ),
+					__( "Ike's Fast Site Search for WooCommerce does nothing yet. It needs Ike's Fast Site Search %1\$s or newer and WooCommerce %2\$s or newer.", 'ikes-fast-site-search-for-woocommerce' ),
 					self::FAST_SITE_SEARCH,
 					self::WOOCOMMERCE
 				)

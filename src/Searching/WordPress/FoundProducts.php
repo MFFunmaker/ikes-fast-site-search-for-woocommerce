@@ -1,6 +1,6 @@
 <?php
 
-namespace FastSiteSearchForWoocommerce\Searching\WordPress;
+namespace IkesFastSiteSearchForWoocommerce\Searching\WordPress;
 
 use WP_Query;
 
@@ -13,7 +13,7 @@ final class FoundProducts {
 	 * Marks the search of is_found(). It asks for no order, but another plugin can set one for every search. Without the
 	 * mark, code_first() would then search again and again.
 	 */
-	private const string FOR_ONE_PRODUCT = 'fast_site_search_for_woocommerce_for_one_product';
+	private const string FOR_ONE_PRODUCT = 'ikes_fast_site_search_for_woocommerce_for_one_product';
 
 	/**
 	 * For a search whose order doesn't matter. Fast Site Search sorts by this when a search asks for no order. But many shops
@@ -195,13 +195,13 @@ final class FoundProducts {
 			return $asked === $query && ! ( $finds && $is_answered ) ? array() : $posts;
 		};
 
-		add_filter( 'fast_site_search_answers', $listen, PHP_INT_MAX, 2 );
+		add_filter( 'ikes_fast_site_search_answers', $listen, PHP_INT_MAX, 2 );
 		add_filter( 'posts_pre_query', $stop, PHP_INT_MAX, 2 );
 
 		try {
 			$product_ids = $query->query( $search );
 		} finally {
-			remove_filter( 'fast_site_search_answers', $listen, PHP_INT_MAX );
+			remove_filter( 'ikes_fast_site_search_answers', $listen, PHP_INT_MAX );
 			remove_filter( 'posts_pre_query', $stop, PHP_INT_MAX );
 		}
 

@@ -1,4 +1,4 @@
-=== Fast Site Search for WooCommerce ===
+=== Ike's Fast Site Search for WooCommerce ===
 Contributors: isaacborup
 Tags: woocommerce search, product search, sku search, barcode, product filter
 Requires at least: 6.7
@@ -8,11 +8,11 @@ Stable tag: 0.1.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Finds products by barcode, variation code, attribute and review, and keeps shop filters right, as fast as Fast Site Search.
+If shoppers can't find it, they can't buy it. Also searches barcodes, variation SKUs, attributes and reviews, and works with your shop's filters.
 
 == Description ==
 
-Fast Site Search answers the searches of your site from an index of its own. In a shop, it finds products by their names, texts, SKUs, categories, tags and brands, also after a typo. This add-on makes it know the rest of your shop:
+Ike's Fast Site Search answers the searches of your site from an index of its own. In a shop, it finds products by their names, texts, SKUs, categories, tags and brands, also after a typo. This add-on makes it know the rest of your shop:
 
 * **Products are found by more:** the SKUs of their variations, barcodes (GTIN, UPC, EAN, ISBN), attributes such as "Material: Merino wool", the descriptions of variations, and words in reviews.
 * **Who types a complete SKU or barcode sees that product first**, in small letters too. Spare parts that are named after it come next.
@@ -41,15 +41,25 @@ Everything stays in your own database. The plugin sends nothing anywhere.
 
 The plugin has no filters or actions of its own, because those of Fast Site Search are enough. Its fields are `product_variation_codes`, `product_barcodes`, `product_attributes`, `product_variation_descriptions` and `product_reviews`. So this leaves reviews out of all searches:
 
-`add_filter( 'fast_site_search_weights', fn ( $weights ) => array( 'product_reviews' => 0 ) + $weights );`
+`add_filter( 'ikes_fast_site_search_weights', fn ( $weights ) => array( 'product_reviews' => 0 ) + $weights );`
 
 It follows whatever is saved with the functions of WooCommerce or WordPress. After you wrote to the database yourself, say which products changed:
 
-`do_action( 'fast_site_search_reindex', $product_ids );`
+`do_action( 'ikes_fast_site_search_reindex', $product_ids );`
+
+= Who is Ike? =
+
+Ike builds WordPress plugins. He looks grumpy because he has seen what slow, bloated plugins do to good websites. He's actually a nice guy, and he builds the plugins he always wanted to have himself.
+
+* **Fast.** The heavy work runs in the background, so your visitors don't have to wait for it.
+* **Secure.** Ike has spent years writing secure PHP software. He checks every release for security holes before it goes out, and if somebody finds one anyway, fixing it comes first.
+* **Private.** Ike doesn't want your data. If a plugin has to send something to another service, its page tells you what and why.
+* **Complete.** You get all the features. It isn't a trial, and nothing is locked.
+* **Easy.** Turn it on and it works. You can change the settings later if you want to.
 
 == Installation ==
 
-1. Install and activate WooCommerce and Fast Site Search.
+1. Install and activate WooCommerce and Ike's Fast Site Search.
 2. Install this plugin from the Plugins screen and activate it.
 3. Fast Site Search now makes a new index in the background, and the old one goes on answering until it is ready. In the test shop with 200,000 variations that took about half a minute.
 

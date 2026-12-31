@@ -1,6 +1,6 @@
 <?php
 
-namespace FastSiteSearchForWoocommerce\Products\Domain;
+namespace IkesFastSiteSearchForWoocommerce\Products\Domain;
 
 /**
  * The attributes that visitors see on the page of a product.

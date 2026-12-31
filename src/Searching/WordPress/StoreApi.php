@@ -1,6 +1,6 @@
 <?php
 
-namespace FastSiteSearchForWoocommerce\Searching\WordPress;
+namespace IkesFastSiteSearchForWoocommerce\Searching\WordPress;
 
 use WP_Query;
 use WP_REST_Request;
@@ -14,10 +14,10 @@ use WP_REST_Request;
 final class StoreApi {
 
 	/** What the older filter blocks send along when the page doesn't show the best first. They leave out its order. */
-	public const string SORTED = 'fast_site_search_sorted';
+	public const string SORTED = 'ikes_fast_site_search_sorted';
 
 	/** What they send along on the page of a category and the like: its terms, by taxonomy. */
-	public const string WITHIN = 'fast_site_search_within';
+	public const string WITHIN = 'ikes_fast_site_search_within';
 
 	/** What a request can have and still ask for everything that was found. */
 	private const array NO_FILTERS = array( 'search', 'page', 'per_page', 'offset', 'order', 'orderby', self::SORTED, 'context', 'rest_route', '_fields', '_locale' );

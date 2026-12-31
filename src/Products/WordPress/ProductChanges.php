@@ -1,10 +1,10 @@
 <?php
 
-namespace FastSiteSearchForWoocommerce\Products\WordPress;
+namespace IkesFastSiteSearchForWoocommerce\Products\WordPress;
 
-use FastSiteSearchForWoocommerce\Plugin;
-use FastSiteSearchForWoocommerce\Products\Domain\ShownAttributes;
-use FastSiteSearchForWoocommerce\Products\Infrastructure\ProductTexts;
+use IkesFastSiteSearchForWoocommerce\Plugin;
+use IkesFastSiteSearchForWoocommerce\Products\Domain\ShownAttributes;
+use IkesFastSiteSearchForWoocommerce\Products\Infrastructure\ProductTexts;
 use WP_Post;
 
 /**
@@ -83,7 +83,7 @@ final readonly class ProductChanges {
 	 * Visitors see one more review. A product that gets many is read at once for the first, and once an hour for the others.
 	 */
 	public function review_appears( int $product_id ): void {
-		$mark = "fast_site_search_for_woocommerce_reviews_$product_id";
+		$mark = "ikes_fast_site_search_for_woocommerce_reviews_$product_id";
 
 		if ( ! get_transient( $mark ) ) {
 			set_transient( $mark, 1, HOUR_IN_SECONDS );
@@ -105,6 +105,6 @@ final readonly class ProductChanges {
 	 */
 	private function read_again( int|array $product_ids ): void {
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Fast Site Search documents it.
-		do_action( 'fast_site_search_reindex', $product_ids );
+		do_action( 'ikes_fast_site_search_reindex', $product_ids );
 	}
 }

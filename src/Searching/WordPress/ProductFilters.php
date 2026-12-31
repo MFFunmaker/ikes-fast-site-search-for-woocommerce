@@ -1,6 +1,6 @@
 <?php
 
-namespace FastSiteSearchForWoocommerce\Searching\WordPress;
+namespace IkesFastSiteSearchForWoocommerce\Searching\WordPress;
 
 use WC_Query;
 use WP_Query;

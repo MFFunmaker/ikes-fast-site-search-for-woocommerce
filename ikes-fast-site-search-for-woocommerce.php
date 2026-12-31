@@ -1,22 +1,22 @@
 <?php
 /**
- * Plugin Name:          Fast Site Search for WooCommerce
- * Description:          Finds products by barcode, variation code, attribute and review, and keeps shop filters right, as fast as Fast Site Search.
+ * Plugin Name:          Ike's Fast Site Search for WooCommerce
+ * Description:          If shoppers can't find it, they can't buy it. Also searches barcodes, variation SKUs, attributes and reviews, and works with your shop's filters.
  * Version:              0.1.0
  * Requires at least:    6.7
  * Requires PHP:         8.3
- * Requires Plugins:     fast-site-search, woocommerce
+ * Requires Plugins:     ikes-fast-site-search, woocommerce
  * WC requires at least: 10.3
  * WC tested up to:      11.4
  * Author:               Isaac Borup
  * License:              GPL-2.0-or-later
  * License URI:          https://www.gnu.org/licenses/gpl-2.0.html
- * Text Domain:          fast-site-search-for-woocommerce
+ * Text Domain:          ikes-fast-site-search-for-woocommerce
  *
- * @package FastSiteSearchForWoocommerce
+ * @package IkesFastSiteSearchForWoocommerce
  */
 
-namespace FastSiteSearchForWoocommerce;
+namespace IkesFastSiteSearchForWoocommerce;
 
 defined( 'ABSPATH' ) || exit;
 
