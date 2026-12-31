@@ -40,6 +40,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: bin/build
+      # The action gets the plugins that this one needs from wordpress.org. Remove this line once Fast Site Search is there.
+      - run: sed -i '/Requires Plugins:/d' dist/ikes-fast-site-search-for-woocommerce/ikes-fast-site-search-for-woocommerce.php
       - uses: WordPress/plugin-check-action@v1
         with:
-          build-dir: ./dist/fast-site-search-for-woocommerce
+          build-dir: ./dist/ikes-fast-site-search-for-woocommerce

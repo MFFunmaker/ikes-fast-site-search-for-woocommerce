@@ -1,0 +1,306 @@
+<?php
+
+/**
+ * What a visitor of a shop finds, and what nobody may find.
+ */
+
+beforeEach( fn () => empty_shop() );
+
+it( 'finds a product by what the core does not know of', function ( string $words ) {
+	a_product( 'Oak Chair' );
+	[ $shirt ] = a_variable_product(
+		'Trail Shirt',
+		array(
+			'Crimson' => array( 'sku' => 'TRS-CRM-S', 'global_unique_id' => '4006381333931', 'description' => 'Embroidered by a sailor.' ),
+			'Teal'    => array( 'sku' => 'TRS-TEA-M' ),
+		)
+	);
+
+	expect( products( $words ) )->toBe( array( $shirt ) );
+} )->with( array( 'TRS-CRM-S', 'trs-tea-m', '4006381333931', 'embroidered', 'crimson', 'teal shirt' ) );
+
+it( 'finds a product by its barcode, attributes and reviews', function ( string $words ) {
+	a_product( 'Oak Chair' );
+	$layer = a_product( 'Base Layer', array( 'global_unique_id' => '0012345678905' ), array( 'Material' => array( 'Merino wool', 'Nylon' ), 'Machine washable' => array( 'Yes' ), 'pa_season' => array( 'Winter' ) ) );
+	a_review( $layer, 'Kept me warm on a glacier.' );
+
+	expect( products( $words ) )->toBe( array( $layer ) );
+} )->with( array( '0012345678905', 'merino', 'nylon', 'washable', 'winter', 'glacier', 'warm merino layer' ) );
+
+// WordPress's own REST API and imports add reviews as comments. WooCommerce shows and counts those too.
+it( 'finds a product by a review that is a comment', function () {
+	$lamp = a_product( 'Lamp' );
+	a_review( $lamp, 'It stood on a glacier.', array( 'comment_type' => 'comment' ) );
+
+	expect( products( 'glacier' ) )->toBe( array( $lamp ) );
+} );
+
+// Before WooCommerce 11.4, an import registers the attributes that it makes as if they had pages.
+it( 'finds the values of an attribute without pages, however it is registered', function () {
+	register_taxonomy( 'pa_color', 'product' );
+	$lamp = a_product( 'Lamp', array(), array( 'pa_color' => array( 'Crimson' ) ) );
+	background_work();
+
+	expect( products( 'crimson' ) )->toBe( array( $lamp ) );
+} );
+
+it( 'does not find what a visitor can not see', function ( Closure $make ) {
+	$make();
+	expect( products( 'zanzibar' ) )->toBe( array() );
+
+	// Also not when the products are read again for something else.
+	do_action( 'ikes_fast_site_search_reindex', get_posts( array( 'post_type' => 'product', 'post_status' => 'any', 'fields' => 'ids' ) ) );
+	shop_request_ends();
+	expect( products( 'zanzibar' ) )->toBe( array() );
+	expect( found( 'zanzibar', array( 'post_type' => 'any' ) ) )->toBe( array() );
+} )->with( array(
+	'a hidden product'                     => fn () => a_product( 'Zanzibar Lamp', array( 'catalog_visibility' => 'hidden' ) ),
+	'a product only for the shop pages'    => fn () => a_product( 'Zanzibar Lamp', array( 'catalog_visibility' => 'catalog' ) ),
+	'a draft'                              => fn () => a_product( 'Zanzibar Lamp', array( 'status' => 'draft' ) ),
+	'a product with a password'            => fn () => a_product( 'Zanzibar Lamp', array( 'post_password' => 'secret' ) ),
+	'a variation that is turned off'       => fn () => a_variable_product( 'Lamp', array( 'Red' => array( 'sku' => 'zanzibar', 'status' => 'private' ), 'Blue' => array() ) ),
+	'a variation without a price'          => fn () => a_variable_product( 'Lamp', array( 'Red' => array( 'sku' => 'zanzibar', 'regular_price' => '' ), 'Blue' => array() ) ),
+	'a review that nobody has approved'    => fn () => a_review( a_product( 'Lamp' ), 'Zanzibar', array( 'comment_approved' => 0 ) ),
+	'spam'                                 => fn () => a_review( a_product( 'Lamp' ), 'Zanzibar', array( 'comment_approved' => 'spam' ) ),
+	'a review of a product without them'   => fn () => a_review( a_product( 'Lamp', array( 'reviews_allowed' => false ) ), 'Zanzibar' ),
+	'an answer to a review'                => fn () => a_review( $lamp = a_product( 'Lamp' ), 'Zanzibar', array( 'comment_parent' => a_review( $lamp, 'Fine.' ) ) ),
+	'a note about a product'               => fn () => a_review( a_product( 'Lamp' ), 'Zanzibar', array( 'comment_type' => 'note' ) ),
+	'the name of a reviewer'               => fn () => a_review( a_product( 'Lamp' ), 'Fine.', array( 'comment_author' => 'Zanzibar' ) ),
+	'the address of a link in a review'    => fn () => a_review( a_product( 'Lamp' ), 'As <a href="https://example.test/zanzibar">here</a>.' ),
+	'the code of a description'            => fn () => a_variable_product( 'Lamp', array( 'Red' => array( 'description' => '<p class="zanzibar">Fine.</p><!-- zanzibar -->' ) ) ),
+	'an attribute that is not shown'       => fn () => a_product( 'Lamp', array(), array( hidden_attribute( 'Supplier', array( 'Zanzibar' ) ) ) ),
+	'an attribute with terms, not shown'   => fn () => a_product( 'Lamp', array(), array( hidden_attribute( 'pa_color', array( 'Zanzibar' ) ) ) ),
+	'one that only another product shows'  => fn () => array( a_product( 'Lamp', array(), array( hidden_attribute( 'pa_color', array( 'Zanzibar' ) ) ) ), a_product( 'Chair', array(), array( 'pa_color' => array( 'Red' ) ) ) ),
+) );
+
+function hidden_attribute( string $name, array $values ): WC_Product_Attribute {
+	[ $attribute ] = attributes( array( $name => $values ) );
+	$attribute->set_visible( false );
+
+	return $attribute;
+}
+
+it( 'gives the owner a name and a usual weight for each place that it adds', function () {
+	$places = array_map( fn ( array $field ) => $field['label']() . ": $field[weight]", apply_filters( 'ikes_fast_site_search_added_fields', array() ) );
+	$ours   = array_filter( $places, fn ( string $name ) => str_starts_with( $name, 'product_' ), ARRAY_FILTER_USE_KEY );
+
+	expect( $ours )->toBe( array(
+		'product_variation_codes'        => 'Codes of variations (SKU): 5',
+		'product_barcodes'               => 'Barcodes (GTIN, UPC, EAN, ISBN): 5',
+		'product_attributes'             => 'Product attributes: 3',
+		'product_variation_descriptions' => 'Descriptions of variations: 1',
+		'product_reviews'                => 'Product reviews: 1',
+	) );
+} );
+
+it( 'shows products with a word in their code first, then in an attribute, then in a review', function () {
+	$code      = a_variable_product( 'Lamp', array( 'Red' => array( 'sku' => 'LMP-QUARTZ' ) ) )[0];
+	$attribute = a_product( 'Lamp', array(), array( 'Material' => array( 'Quartz' ) ) );
+	$review    = a_product( 'Lamp' );
+	a_review( $review, 'Quartz.' );
+
+	expect( products( 'quartz' ) )->toBe( array( $code, $attribute, $review ) );
+} );
+
+it( 'forgets reviews when the shop turns them off', function () {
+	$lamp = a_product( 'Lamp' );
+	a_review( $lamp, 'It stood on a glacier.' );
+	expect( products( 'glacier' ) )->toBe( array( $lamp ) );
+
+	update_option( 'woocommerce_enable_reviews', 'no' );
+	new_shop_request();
+	hourly_check();
+	expect( products( 'glacier' ) )->toBe( array() )->and( products( 'lamp' ) )->toBe( array( $lamp ) );
+	expect( apply_filters( 'ikes_fast_site_search_added_fields', array() ) )->not->toHaveKey( 'product_reviews' );
+} );
+
+it( 'finds a product that is only for searches', function () {
+	$lamp = a_product( 'Clearance Lamp', array( 'catalog_visibility' => 'search' ) );
+
+	expect( products( 'clearance' ) )->toBe( array( $lamp ) );
+} );
+
+it( 'does not index prices and stock numbers', function () {
+	a_product( 'Lamp', array( 'regular_price' => '7391', 'manage_stock' => true, 'stock_quantity' => 8642 ) );
+
+	expect( products( '7391' ) )->toBe( array() )->and( products( '8642' ) )->toBe( array() );
+} );
+
+it( 'shows the product with exactly this code first', function () {
+	$ids = array();
+
+	foreach ( array( 'WCB-10', 'WCB-100', 'WCB-1000', 'WCB-1001', '00042', '42', 'AB 1234 C', 'AB 1234', '12.500.7', '12.500', 'x.55-A', 'X.55' ) as $code ) {
+		$ids[ $code ] = a_variable_product( 'Bracket', array( 'Red' => array( 'sku' => "V-$code" ), 'Blue' => array( 'sku' => $code ), 'Green' => array( 'sku' => "$code-G" ) ) )[0];
+	}
+
+	$typed = array( 'WCB-10' => 'WCB-10', 'wcb-100' => 'WCB-100', 'wcb100' => 'WCB-100', 'WCB-1000' => 'WCB-1000', '00042' => '00042', '42' => '42', 'ab 1234 c' => 'AB 1234 C', '12.500.7' => '12.500.7', 'x.55-a' => 'x.55-A' );
+	$first = array_map( fn ( int|string $words ) => array_search( products( (string) $words )[0] ?? null, $ids, true ), array_combine( array_keys( $typed ), array_keys( $typed ) ) );
+
+	expect( array_map( strval( ... ), $first ) )->toBe( $typed );
+} );
+
+// Spare parts have the code of the machine in their names, and at the start of their own codes.
+it( 'shows the product with exactly this code before those that are named after it', function ( Closure $make, string $typed ) {
+	$code    = strtoupper( $typed );
+	$machine = $make( $code );
+	$parts   = array_map( fn ( string $part ) => a_product( "$part for $code", array( 'sku' => "$code-$part" ) ), array( 'Filter', 'Hose', 'Brush', 'Belt' ) );
+	$all     = array( $machine, ...array_reverse( $parts ) );
+
+	expect( products( $typed ) )->toBe( $all );
+	expect( found( $typed, array( 'post_type' => 'any' ) ) )->toBe( $all );
+	expect( products( $typed, array( 'orderby' => 'title', 'order' => 'ASC' ) )[0] )->toBe( $parts[3] );
+
+	with_filter( 'loop_shop_per_page', fn () => 2, function () use ( $typed, $all ) {
+		$page = fn ( int $number ) => array_map( intval( ... ), wp_list_pluck( results_page( $typed, array( 'paged' => (string) $number ) )->posts, 'ID' ) );
+
+		expect( array( ...$page( 1 ), ...$page( 2 ), ...$page( 3 ) ) )->toBe( $all );
+		expect( $GLOBALS['wp_query']->found_posts )->toBe( 5 );
+	} );
+} )->with( array(
+	'its own code'             => fn ( string $code ) => a_product( 'Floor Polisher', array( 'sku' => $code ) ),
+	'its own, without a price' => fn ( string $code ) => a_product( 'Floor Polisher', array( 'sku' => $code, 'regular_price' => '' ) ),
+	'its own, below another'   => function ( string $code ) {
+		$id = a_product( 'Floor Polisher', array( 'sku' => $code ) );
+		wp_update_post( array( 'ID' => $id, 'post_parent' => a_product( 'Everything for floors' ) ) );
+		shop_request_ends();
+
+		return $id;
+	},
+	'the code of a variation'  => fn ( string $code ) => a_variable_product( 'Floor Polisher', array( 'Red' => array( 'sku' => $code ), 'Blue' => array() ) )[0],
+) )->with( array( 'PKR 450-A', 'pkr 450-a', 'only letters' => 'pkrda' ) );
+
+it( 'shows the product with exactly this code first where another plugin changes the order of every search', function ( Closure $change ) {
+	$machine = a_product( 'Floor Polisher', array( 'sku' => 'XK-900' ) );
+	$filter  = a_product( 'Filter for XK-900' );
+
+	$change( fn () => expect( products( 'XK-900' ) )->toBe( array( $machine, $filter ) ) );
+} )->with( array(
+	'it sets one'         => fn ( Closure $work ) => with_filter( 'pre_get_posts', fn ( WP_Query $query ) => $query->get( 's' ) === '' ? null : $query->set( 'orderby', 'relevance' ), $work ),
+	'it adds to each one' => with_sold_out_last( ... ),
+) );
+
+it( 'leaves the order alone where nobody looks for a code', function ( Closure $make, string $words, string $type ) {
+	$first = $make();
+
+	expect( found( $words, array( 'post_type' => $type ) )[0] )->toBe( $first );
+} )->with( array(
+	'a search for posts, not products' => array( function () {
+		a_product( 'Chair', array( 'sku' => 'XK-900' ) );
+		$best = a_post( 'XK-900 XK-900', '', array( 'post_date' => '2019-01-01 00:00:00' ) );
+		a_post( 'Something that has nothing much to do with it, but comes with an XK-900', '', array( 'post_date' => '2020-01-01 00:00:00' ) );
+
+		return $best;
+	}, 'XK-900', 'post' ),
+	'only a space'                     => array( function () {
+		a_product( 'Old Lamp without a code', array( 'date_created' => '2019-01-01 00:00:00' ) );
+
+		return a_product( 'New Lamp without a code' );
+	}, ' ', 'product' ),
+	'on a page that is below another'  => array( function () {
+		$above           = a_post( 'All that one has to know before one buys a lamp', '', array( 'post_type' => 'page' ) );
+		$best            = a_post( 'Lamp', '', array( 'post_type' => 'page', 'post_date' => '2019-01-01 00:00:00' ) );
+		$GLOBALS['post'] = get_post( a_post( 'Prices', '', array( 'post_type' => 'page', 'post_parent' => $above ) ) );
+
+		return $best;
+	}, 'lamp', 'any' ),
+) );
+
+it( 'does not even give away by the others that nobody can see the product with a code', function ( Closure $make ) {
+	$best   = a_product( 'XK-900 XK-900', array( 'date_created' => '2019-01-01 00:00:00' ) );
+	$newest = a_product( 'A cover that fits many of our machines, such as the XK-900' );
+	$some   = a_product( 'A machine of the kind XK' );
+	update_option( 'woocommerce_hide_out_of_stock_items', 'yes' );
+	expect( products( 'XK-900' ) )->toBe( array( $best, $newest, $some ) );
+
+	$make();
+	expect( products( 'XK-900' ) )->toBe( array( $best, $newest, $some ) );
+} )->with( array(
+	'a draft'                        => fn () => a_product( 'Polisher', array( 'sku' => 'XK-900', 'status' => 'draft' ) ),
+	'a hidden product'               => fn () => a_product( 'Polisher', array( 'sku' => 'XK-900', 'catalog_visibility' => 'hidden' ) ),
+	'a product with a password'      => fn () => a_product( 'Polisher', array( 'sku' => 'XK-900', 'post_password' => 'secret' ) ),
+	'a variation that is turned off' => fn () => a_variable_product( 'Polisher', array( 'Red' => array( 'sku' => 'XK-900', 'status' => 'private' ), 'Blue' => array() ) ),
+	'a variation without a price'    => fn () => a_variable_product( 'Polisher', array( 'Red' => array( 'sku' => 'XK-900', 'regular_price' => '' ), 'Blue' => array() ) ),
+	'a variation without a product'  => function () {
+		wp_update_post( array( 'ID' => a_variable_product( 'Polisher', array( 'Red' => array( 'sku' => 'XK-900' ) ) )[1]['Red'], 'post_parent' => 0 ) );
+		shop_request_ends();
+	},
+	'a variation of a draft'         => fn () => a_variable_product( 'Polisher', array( 'Red' => array( 'sku' => 'XK-900' ) ), array( 'status' => 'draft' ) ),
+	'a variation of a hidden one'    => fn () => a_variable_product( 'Polisher', array( 'Red' => array( 'sku' => 'XK-900' ) ), array( 'catalog_visibility' => 'catalog' ) ),
+	'one that another plugin hides'  => fn () => with_filter( 'ikes_fast_site_search_post_ids', '__return_empty_array', fn () => a_product( 'Polisher', array( 'sku' => 'XK-900' ) ) ),
+) );
+
+// A shop can hide what is sold out. Then the others are shown as if there were no such code.
+it( 'does not look for a code that only a hidden, sold-out product has', function () {
+	a_product( 'Polisher', array( 'sku' => 'XK-900', 'stock_status' => 'outofstock' ) );
+	a_product( 'A cover that fits many of our machines, such as the XK-900' );
+	a_product( 'A machine of the kind XK' );
+
+	update_option( 'woocommerce_hide_out_of_stock_items', 'yes' );
+	expect( results_page( 'XK-900' )->found_posts )->toBe( 2 );
+} );
+
+it( 'shows the product with exactly this barcode first', function () {
+	$ids = array();
+
+	foreach ( array( '4006381333931', '400638133393', '40063813339310', '40063813', '0400638133393', '012345678905', '12345678905', '0012345678905' ) as $barcode ) {
+		$ids[ $barcode ] = a_product( 'Box', array( 'global_unique_id' => $barcode ) );
+		// The one that comes last would be first if all were alike.
+		$ids[ "1$barcode" ] = a_variable_product( 'Box', array( 'Red' => array( 'global_unique_id' => "1$barcode" ), 'Blue' => array( 'global_unique_id' => "1{$barcode}7" ) ) )[0];
+	}
+
+	$first = array_map( fn ( int|string $barcode ) => products( (string) $barcode )[0] ?? null, array_combine( array_keys( $ids ), array_keys( $ids ) ) );
+	expect( $first )->toBe( $ids );
+} );
+
+// Refills have the barcode of the pen in their names and descriptions.
+it( 'shows the product with exactly this barcode before those that are named after it', function ( Closure $make, string $barcode ) {
+	$pen     = $make( $barcode );
+	$refills = array_map( fn ( string $color ) => a_product( "$color refill for $barcode", array( 'description' => "Fits the pen $barcode." ) ), array( 'Blue', 'Red', 'Green' ) );
+
+	expect( products( $barcode ) )->toBe( array( $pen, ...array_reverse( $refills ) ) );
+} )->with( array(
+	'its own'             => fn ( string $barcode ) => a_product( 'Pen', array( 'global_unique_id' => $barcode ) ),
+	'that of a variation' => fn ( string $barcode ) => a_variable_product( 'Pen', array( 'Blue' => array(), 'Red' => array( 'global_unique_id' => $barcode ) ) )[0],
+) )->with( array( '4006381333931', '40063812', '978-3-16-148410-0', ...( version_compare( WC_VERSION, '11.2', '>=' ) ? array( '316148410X' ) : array() ) ) );
+
+it( 'finds a book by its ISBN with and without dashes', function ( string $typed ) {
+	$book = a_product( 'Book', array( 'global_unique_id' => '978-3-16-148410-0' ) );
+	a_product( 'Another Book', array( 'global_unique_id' => '978-3-16-148411-7' ) );
+
+	expect( products( $typed )[0] ?? null )->toBe( $book );
+} )->with( array( '978-3-16-148410-0', '978 3 16 148410 0', '9783161484100' ) );
+
+/**
+ * @param array<string, mixed> $settings Those of the block.
+ * @param array<string, mixed> $query    What the block has as its query, beside what is usual.
+ *
+ * @return list<string> The names of the products that a visitor sees in it on this page.
+ */
+function listed_by( string $block, array $settings, array $query ): array {
+	$template = $block === 'woocommerce/product-collection' ? 'woocommerce/product-template' : 'core/post-template';
+	$settings = $settings + array( 'queryId' => 1, 'query' => $query + array( 'postType' => 'product', 'perPage' => 9, 'order' => 'asc', 'orderBy' => 'title', 'inherit' => false ) );
+	$html     = do_blocks( get_comment_delimited_block_content( $block, $settings, '<div>' . get_comment_delimited_block_content( $template, array(), '<!-- wp:post-title /-->' ) . '</div>' ) );
+
+	return preg_match_all( '/<h2[^>]*>(.*?)<\/h2>/s', $html, $names ) ? $names[1] : array();
+}
+
+// With a keyword in the settings of these blocks, an owner chooses products for a page. That is no search.
+it( 'shows what the editor shows where an owner has chosen products by a word', function ( string $block, array $settings, array $query ) {
+	a_product( 'Gift Box', array( 'catalog_visibility' => 'catalog' ) );
+	a_product( 'Gift Card' );
+	a_review( a_product( 'Mug' ), 'A great gift.' );
+	open_page( array() );
+
+	expect( listed_by( $block, $settings, array( 'search' => 'gift' ) + $query ) )->toBe( array( 'Gift Box', 'Gift Card' ) );
+} )->with( array(
+	'Product Collection'      => array( 'woocommerce/product-collection', array(), array( 'isProductCollectionBlock' => true ) ),
+	'Products (Beta)'         => array( 'core/query', array( 'namespace' => 'woocommerce/product-query' ), array() ),
+	'Query Loop of WordPress' => array( 'core/query', array(), array() ),
+) );
+
+it( 'does not change what a list of posts shows', function () {
+	a_post( 'Walnut Harvest', '' );
+	open_page( array() );
+
+	expect( listed_by( 'core/query', array(), array( 'postType' => 'post', 'search' => 'walnt' ) ) )->toBe( array( 'Walnut Harvest' ) );
+} );

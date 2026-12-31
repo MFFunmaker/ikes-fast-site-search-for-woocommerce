@@ -1,0 +1,412 @@
+<?php
+
+/**
+ * What changes in a shop changes in the index, and a product is only read again for something that is in it.
+ */
+
+use IkesFastSiteSearchForWoocommerce\Plugin;
+
+beforeEach( fn () => empty_shop() );
+
+/**
+ * A shirt with a variation for each of two colors.
+ *
+ * @return array{int, int, int} The product and its variations, the first of which has all kinds of texts.
+ */
+function a_shirt(): array {
+	[ $shirt, $variations ] = a_variable_product(
+		'Shirt',
+		array(
+			'Crimson' => array( 'sku' => 'quartz', 'global_unique_id' => '4006381333931', 'description' => 'Embroidered.' ),
+			'Teal'    => array( 'sku' => 'velvet' ),
+		)
+	);
+
+	return array( $shirt, $variations['Crimson'], $variations['Teal'] );
+}
+
+/**
+ * Saves something as WooCommerce does, in a request of its own.
+ */
+function save_product( int $id, array $props ): void {
+	$product = wc_get_product( $id );
+	$product->set_props( $props );
+	$product->save();
+	shop_request_ends();
+}
+
+it( 'follows a variation that WooCommerce saves', function () {
+	[ $shirt, $crimson ] = a_shirt();
+	expect( products( 'quartz' ) )->toBe( array( $shirt ) );
+
+	save_product( $crimson, array( 'sku' => 'bramble', 'global_unique_id' => '9780201379624', 'description' => 'Handwoven.' ) );
+	expect( products( 'bramble' ) )->toBe( array( $shirt ) )
+		->and( products( '9780201379624' ) )->toBe( array( $shirt ) )
+		->and( products( 'handwoven' ) )->toBe( array( $shirt ) )
+		->and( products( 'quartz' ) )->toBe( array() )
+		->and( products( 'embroidered' ) )->toBe( array() );
+
+	save_product( $crimson, array( 'status' => 'private' ) );
+	expect( products( 'bramble' ) )->toBe( array() );
+
+	save_product( $crimson, array( 'status' => 'publish' ) );
+	expect( products( 'bramble' ) )->toBe( array( $shirt ) );
+
+	wc_get_product( $crimson )->delete( true );
+	shop_request_ends();
+	expect( products( 'bramble' ) )->toBe( array() )->and( products( 'velvet' ) )->toBe( array( $shirt ) );
+} );
+
+it( 'follows a variation that something else writes to the database', function ( Closure $change, string $words, bool $is_found ) {
+	[ $shirt, $crimson ] = a_shirt();
+	expect( (bool) products( $words ) )->toBe( ! $is_found );
+
+	expect( read_again( fn () => $change( $crimson ) ) )->toBe( array( $shirt ) );
+	shop_request_ends();
+	expect( products( $words ) )->toBe( $is_found ? array( $shirt ) : array() );
+} )->with( array(
+	'another code'             => array( fn ( int $id ) => update_post_meta( $id, '_sku', 'bramble' ), 'bramble', true ),
+	'another barcode'          => array( fn ( int $id ) => update_post_meta( $id, '_global_unique_id', '9780201379624' ), '9780201379624', true ),
+	'another description'      => array( fn ( int $id ) => update_post_meta( $id, '_variation_description', 'Handwoven.' ), 'handwoven', true ),
+	'no code any more'         => array( fn ( int $id ) => delete_post_meta( $id, '_sku' ), 'quartz', false ),
+	'no price any more'        => array( fn ( int $id ) => update_post_meta( $id, '_price', '' ), 'quartz', false ),
+	'nothing as its price'     => array( fn ( int $id ) => update_post_meta( $id, '_price', null ), 'quartz', false ),
+	'it is turned off'         => array( fn ( int $id ) => wp_update_post( array( 'ID' => $id, 'post_status' => 'private' ) ), 'quartz', false ),
+	'it is in the trash'       => array( fn ( int $id ) => wp_trash_post( $id ), 'quartz', false ),
+	'it is deleted'            => array( fn ( int $id ) => wp_delete_post( $id, true ), 'quartz', false ),
+) );
+
+it( 'follows a variation to another product', function () {
+	[ $shirt, $crimson ] = a_shirt();
+	$jacket              = a_variable_product( 'Jacket', array( 'Olive' => array() ) )[0];
+
+	expect( read_again( fn () => wp_update_post( array( 'ID' => $crimson, 'post_parent' => $jacket ) ) ) )->toBe( array( $shirt, $jacket ) );
+	shop_request_ends();
+	expect( products( 'quartz' ) )->toBe( array( $jacket ) );
+} );
+
+it( 'follows a new variation', function () {
+	[ $shirt ]  = a_shirt();
+	$variation = new WC_Product_Variation();
+	$variation->set_parent_id( $shirt );
+	$variation->set_props( array( 'sku' => 'mosaic', 'regular_price' => '12', 'attributes' => array( 'pa_color' => 'crimson' ) ) );
+	$variation->save();
+	shop_request_ends();
+
+	expect( products( 'mosaic' ) )->toBe( array( $shirt ) );
+} );
+
+it( 'follows a product that something else writes to the database', function ( Closure $change, string $words, bool $is_found ) {
+	$lamp = a_product( 'Lamp', array( 'global_unique_id' => '4006381333931' ), array( 'Material' => array( 'Brass' ), 'pa_color' => array( 'Crimson' ) ) );
+	a_term( 'Teal', 'pa_color' );
+	shop_request_ends();
+	expect( (bool) products( $words ) )->toBe( ! $is_found );
+
+	expect( read_again( fn () => $change( $lamp ) ) )->toBe( array( $lamp ) );
+	shop_request_ends();
+	expect( products( $words ) )->toBe( $is_found ? array( $lamp ) : array() );
+} )->with( array(
+	'another barcode'            => array( fn ( int $id ) => update_post_meta( $id, '_global_unique_id', '9780201379624' ), '9780201379624', true ),
+	'no barcode any more'        => array( fn ( int $id ) => delete_post_meta( $id, '_global_unique_id' ), '4006381333931', false ),
+	'another attribute'          => array( fn ( int $id ) => update_post_meta( $id, '_product_attributes', array( 'finish' => array( 'name' => 'Finish', 'value' => 'Matte', 'is_visible' => 1, 'is_variation' => 0, 'is_taxonomy' => 0 ) ) ), 'matte', true ),
+	'its attributes are hidden'  => array( fn ( int $id ) => update_post_meta( $id, '_product_attributes', array_map( fn ( array $attribute ) => array( 'is_visible' => 0 ) + $attribute, get_post_meta( $id, '_product_attributes', true ) ) ), 'brass', false ),
+	'no attributes any more'     => array( fn ( int $id ) => delete_post_meta( $id, '_product_attributes' ), 'crimson', false ),
+	'one more term'              => array( fn ( int $id ) => wp_set_object_terms( $id, 'teal', 'pa_color', true ), 'teal', true ),
+	'no term any more'           => array( fn ( int $id ) => wp_set_object_terms( $id, array(), 'pa_color' ), 'crimson', false ),
+	'the attribute is deleted'   => array( fn () => wc_delete_attribute( wc_attribute_taxonomy_id_by_name( 'color' ) ), 'crimson', false ),
+	'it is hidden'               => array( fn ( int $id ) => wp_set_object_terms( $id, array( 'exclude-from-search', 'exclude-from-catalog' ), 'product_visibility' ), 'lamp', false ),
+) );
+
+// WooCommerce 10.3 gives the IDs of the first site for all sites of a network that one program works on.
+it( 'notices a hidden product where WooCommerce has the IDs of another site', function () {
+	$lamp      = a_product( 'Lamp' );
+	$of_others = function ( array $terms, mixed $taxonomies, array $asked ): array {
+		$is_the_list = (array) $taxonomies === array( 'product_visibility' ) && $asked['fields'] === 'all' && empty( $asked['name'] );
+
+		return $is_the_list ? array_map( fn ( WP_Term $term ) => (object) ( array( 'term_taxonomy_id' => $term->term_taxonomy_id + 1000 ) + $term->to_array() ), $terms ) : $terms;
+	};
+
+	with_filter( 'get_terms', $of_others, function () use ( $lamp ) {
+		expect( wc_get_product_visibility_term_ids()['exclude-from-search'] )->toBeGreaterThan( 1000 );
+		expect( read_again( fn () => wp_set_object_terms( $lamp, 'exclude-from-search', 'product_visibility' ) ) )->toBe( array( $lamp ) );
+	} );
+} );
+
+it( 'finds a product that is no longer hidden', function () {
+	$lamp = a_product( 'Lamp', array( 'catalog_visibility' => 'hidden' ) );
+	expect( products( 'lamp' ) )->toBe( array() );
+
+	expect( read_again( fn () => wp_remove_object_terms( $lamp, 'exclude-from-search', 'product_visibility' ) ) )->toBe( array( $lamp ) );
+	shop_request_ends();
+	expect( products( 'lamp' ) )->toBe( array( $lamp ) );
+
+	save_product( $lamp, array( 'catalog_visibility' => 'hidden' ) );
+	expect( products( 'lamp' ) )->toBe( array() );
+} );
+
+it( 'follows the names of terms', function () {
+	$lamps   = array( a_product( 'Lamp', array(), array( 'pa_color' => array( 'Crimson' ) ) ), a_product( 'Lamp', array(), array( 'pa_color' => array( 'Crimson', 'Teal' ) ) ) );
+	$other   = a_product( 'Lamp', array(), array( 'pa_color' => array( 'Teal' ) ) );
+	$crimson = a_term( 'Crimson', 'pa_color' );
+
+	expect( read_again( fn () => wp_update_term( $crimson, 'pa_color', array( 'name' => wp_slash( "Painter's R&D Scarlet" ) ) ) ) )->toBe( $lamps );
+	shop_request_ends();
+	expect( products( 'scarlet' ) )->toEqualCanonicalizing( $lamps )->and( products( 'crimson' ) )->toBe( array() )->and( products( 'teal' ) )->toContain( $other );
+
+	// Nothing that anybody reads changes here.
+	expect( read_again( fn () => wp_update_term( $crimson, 'pa_color', array( 'name' => wp_slash( "Painter's R&D Scarlet" ), 'slug' => 'red', 'description' => 'The color of roses.' ) ) ) )->toBe( array() );
+
+	expect( read_again( fn () => wp_delete_term( $crimson, 'pa_color' ) ) )->toEqualCanonicalizing( $lamps );
+	shop_request_ends();
+	expect( products( 'scarlet' ) )->toBe( array() );
+} );
+
+// Fast Site Search reads the values itself when they have pages, and this plugin when they have none.
+it( 'finds the values of an attribute that gets pages or loses them', function ( bool $has_pages ) {
+	$color = wc_attribute_taxonomy_id_by_name( 'color' );
+	$turn  = function ( bool $has_pages ) use ( $color ) {
+		expect( wc_update_attribute( $color, array( 'has_archives' => $has_pages ) ) )->toBe( $color );
+		new_shop_request();
+	};
+	$turn( $has_pages );
+	hourly_check();
+	$lamp = a_product( 'Lamp', array(), array( 'pa_color' => array( 'Crimson' ) ) );
+	expect( products( 'crimson' ) )->toBe( array( $lamp ) );
+
+	$turn( ! $has_pages );
+	expect( products( 'crimson' ) )->toBe( array( $lamp ) );
+	hourly_check();
+	expect( products( 'crimson' ) )->toBe( array( $lamp ) );
+} )->with( array( 'loses them' => true, 'gets them' => false ) );
+
+it( 'does not read products again for what is not in the index', function ( Closure $change ) {
+	$lamp                = a_product( 'Lamp', array( 'sku' => 'lamp-1' ), array( 'Material' => array( 'Brass' ), 'pa_color' => array( 'Crimson' ), 'pa_season' => array( 'Winter' ) ) );
+	[ $shirt, $crimson ] = a_shirt();
+	shop_request_ends();
+
+	expect( read_again( fn () => $change( $lamp, $shirt, $crimson ) ) )->toBe( array() );
+} )->with( array(
+	'prices'                                 => function ( int $lamp, int $shirt, int $crimson ) {
+		foreach ( array( $lamp, $crimson ) as $id ) {
+			$product = wc_get_product( $id );
+			$product->set_props( array( 'regular_price' => '99', 'sale_price' => '89' ) );
+			$product->save();
+		}
+		update_post_meta( $crimson, '_price', '79' );
+	},
+	'the stock'                              => function ( int $lamp, int $shirt, int $crimson ) {
+		foreach ( array( $lamp, $crimson ) as $id ) {
+			$product = wc_get_product( $id );
+			$product->set_props( array( 'manage_stock' => true, 'stock_quantity' => 0 ) );
+			$product->save();
+			wc_update_product_stock( $id, 5, 'increase' );
+		}
+	},
+	'sales and ratings'                      => function ( int $lamp ) {
+		$product = wc_get_product( $lamp );
+		$product->set_props( array( 'total_sales' => 12, 'average_rating' => '4.5', 'rating_counts' => array( 5 => 1 ), 'featured' => true ) );
+		$product->save();
+	},
+	'a place in the shop'                    => fn ( int $lamp ) => wp_set_object_terms( $lamp, 'exclude-from-catalog', 'product_visibility' ),
+	'the name and the slug of an attribute'  => function () {
+		$id = wc_attribute_taxonomy_id_by_name( 'color' );
+		expect( wc_update_attribute( $id, array( 'name' => 'Colour', 'slug' => 'colour' ) ) )->toBe( $id );
+	},
+	'a code of the product itself'           => fn ( int $lamp ) => update_post_meta( $lamp, '_sku', 'lamp-2' ),
+	'the same barcode, as a number'          => fn ( int $lamp, int $shirt, int $crimson ) => update_post_meta( $crimson, '_global_unique_id', 4006381333931 ),
+	'terms that Fast Site Search reads'      => function ( int $lamp ) {
+		wp_update_term( a_term( 'Winter', 'pa_season' ), 'pa_season', array( 'name' => 'Cold' ) );
+		wp_set_object_terms( $lamp, 'Summer', 'pa_season' );
+	},
+	'a variation that nobody sees'           => function ( int $lamp, int $shirt, int $crimson ) {
+		$GLOBALS['wpdb']->update( $GLOBALS['wpdb']->posts, array( 'post_status' => 'private' ), array( 'ID' => $crimson ) );
+		clean_post_cache( $crimson );
+		update_post_meta( $crimson, '_sku', 'secret' );
+		update_post_meta( $crimson, '_price', '' );
+	},
+	'the order of variations'                => fn ( int $lamp, int $shirt, int $crimson ) => wp_update_post( array( 'ID' => $crimson, 'menu_order' => 3 ) ),
+	'other custom fields'                    => fn ( int $lamp ) => update_post_meta( $lamp, 'views', 12 ),
+) );
+
+it( 'follows reviews', function ( string $type ) {
+	$lamp   = a_product( 'Lamp' );
+	$review = a_review( $lamp, 'Flickers.', array( 'comment_type' => $type, 'comment_approved' => 0 ) );
+	expect( products( 'flickers' ) )->toBe( array() );
+
+	wp_set_comment_status( $review, 'approve' );
+	shop_request_ends();
+	expect( products( 'flickers' ) )->toBe( array( $lamp ) );
+
+	wp_update_comment( array( 'comment_ID' => $review, 'comment_content' => 'Glows.' ) );
+	shop_request_ends();
+	expect( products( 'flickers' ) )->toBe( array() )->and( products( 'glows' ) )->toBe( array( $lamp ) );
+
+	wp_set_comment_status( $review, 'hold' );
+	shop_request_ends();
+	expect( products( 'glows' ) )->toBe( array() );
+} )->with( array( 'from the page of the product' => 'review', 'from an app' => 'comment' ) );
+
+it( 'forgets a review that is gone', function ( Closure $remove ) {
+	$lamp   = a_product( 'Lamp' );
+	$review = a_review( $lamp, 'Flickers.' );
+	expect( products( 'flickers' ) )->toBe( array( $lamp ) );
+
+	expect( read_again( fn () => $remove( $review ) ) )->toBe( array( $lamp ) );
+	shop_request_ends();
+	expect( products( 'flickers' ) )->toBe( array() );
+} )->with( array(
+	'deleted'  => fn ( int $id ) => wp_delete_comment( $id, true ),
+	'trashed'  => fn ( int $id ) => wp_trash_comment( $id ),
+	'spam'     => fn ( int $id ) => wp_spam_comment( $id ),
+) );
+
+it( 'reads a product that gets many reviews once an hour', function () {
+	$lamp   = a_product( 'Lamp' );
+	$others = array( a_product( 'Lamp' ), a_product( 'Lamp' ) );
+	$review = fn ( int $id, string $text ) => fn () => wp_insert_comment( array( 'comment_post_ID' => $id, 'comment_type' => 'review', 'comment_approved' => 1, 'comment_content' => $text ) );
+
+	expect( read_again( $review( $lamp, 'First' ) ) )->toBe( array( $lamp ) );
+
+	foreach ( range( 1, 5 ) as $number ) {
+		expect( read_again( $review( $lamp, "More $number" ) ) )->toBe( array() );
+	}
+
+	expect( read_again( $review( $others[0], 'First' ) ) )->toBe( array( $others[0] ) );
+
+	$waiting = as_get_scheduled_actions( array( 'hook' => 'ikes_fast_site_search_for_woocommerce_reviews', 'status' => 'pending' ) );
+	expect( $waiting )->toHaveCount( 1 );
+	$action = reset( $waiting );
+	expect( $action->get_schedule()->get_date()->getTimestamp() )->toBeGreaterThan( time() + 3500 )->toBeLessThan( time() + 3700 );
+	expect( read_again( fn () => $action->execute() ) )->toBe( array( $lamp ) );
+	shop_request_ends();
+	expect( products( 'more 5' ) )->toBe( array( $lamp ) );
+} );
+
+// WooCommerce saves the product with the new number each time.
+it( 'does not read a product again because its reviews are counted', function () {
+	$lamp = a_product( 'Lamp' );
+	a_review( $lamp, 'First' );
+	$read = array();
+	$note = function ( array $fields, array $post_ids ) use ( &$read ) {
+		array_push( $read, ...$post_ids );
+		return $fields;
+	};
+
+	with_filter( 'ikes_fast_site_search_batch_fields', $note, fn () => a_review( $lamp, 'Second' ) );
+	expect( $read )->toBe( array() )->and( wc_get_product( $lamp )->get_review_count() )->toBe( 2 );
+} );
+
+it( 'is in the index soon after it is turned on, and out of it after it is turned off', function () {
+	[ $shirt ] = a_shirt();
+
+	do_action( 'deactivated_plugin', THIS_PLUGIN, false );
+	new_shop_request( with_this_plugin: false );
+	background_work();
+	expect( products( 'quartz' ) )->toBe( array() )->and( products( 'shirt' ) )->toBe( array( $shirt ) );
+
+	do_action( 'activated_plugin', THIS_PLUGIN, false );
+	new_shop_request();
+	background_work();
+	expect( products( 'quartz' ) )->toBe( array( $shirt ) );
+} );
+
+it( 'leaves no work for later when it is turned off', function () {
+	$lamp = a_product( 'Lamp' );
+	a_review( $lamp, 'First' );
+	a_review( $lamp, 'Second' );
+	expect( as_has_scheduled_action( 'ikes_fast_site_search_for_woocommerce_reviews' ) )->toBeTrue();
+
+	( new Plugin() )->boot( WP_PLUGIN_DIR . '/' . THIS_PLUGIN );
+	do_action( 'deactivate_' . THIS_PLUGIN );
+	expect( as_has_scheduled_action( 'ikes_fast_site_search_for_woocommerce_reviews' ) )->toBeFalse();
+} );
+
+it( 'does not read anything again for a comment that is no review', function ( Closure $comment ) {
+	$lamp    = a_product( 'Lamp' );
+	$comment = $comment( $lamp, a_review( $lamp, 'Glows.' ) );
+
+	expect( read_again( function () use ( $comment ) {
+		$id = wp_insert_comment( $comment + array( 'comment_approved' => 1, 'comment_content' => 'Thanks' ) );
+		wp_update_comment( array( 'comment_ID' => $id, 'comment_content' => 'Other' ) );
+		wp_delete_comment( $id, true );
+	} ) )->toBe( array() );
+} )->with( array(
+	'a note'                      => fn ( int $lamp ) => array( 'comment_post_ID' => $lamp, 'comment_type' => 'note' ),
+	'an answer to a review'       => fn ( int $lamp, int $review ) => array( 'comment_post_ID' => $lamp, 'comment_type' => 'comment', 'comment_parent' => $review ),
+	'a review that is held'       => fn ( int $lamp ) => array( 'comment_post_ID' => $lamp, 'comment_type' => 'review', 'comment_approved' => 0 ),
+	'a comment on a blog post'    => fn () => array( 'comment_post_ID' => wp_insert_post( array( 'post_title' => 'News', 'post_status' => 'publish' ) ), 'comment_type' => 'comment' ),
+) );
+
+it( 'searches the newest reviews of a product that has very many', function () {
+	$lamp = a_product( 'Lamp' );
+
+	foreach ( range( 1, 60 ) as $number ) {
+		$GLOBALS['wpdb']->insert( $GLOBALS['wpdb']->comments, array( 'comment_post_ID' => $lamp, 'comment_type' => 'review', 'comment_approved' => '1', 'comment_content' => "Number wonder$number" . ( $number === 60 ? str_repeat( ' long', 300 ) . ' ending' : '' ) ) );
+	}
+
+	do_action( 'ikes_fast_site_search_reindex', $lamp );
+	shop_request_ends();
+	expect( products( 'wonder60' ) )->toBe( array( $lamp ) )
+		->and( products( 'wonder11' ) )->toBe( array( $lamp ) )
+		->and( products( 'wonder10' ) )->toBe( array() )
+		->and( products( 'ending' ) )->toBe( array() );
+} );
+
+// Fast Site Search gives up to 500 posts at once.
+it( 'reads products with very many variations without taking much memory', function () {
+	global $wpdb;
+
+	foreach ( range( 1, 200 ) as $number ) {
+		$wpdb->insert( $wpdb->posts, array( 'post_type' => 'product', 'post_title' => "Part $number" ) );
+		$ids[] = $wpdb->insert_id;
+		$wpdb->insert( $wpdb->posts, array( 'post_type' => 'product_variation', 'post_parent' => $wpdb->insert_id ) );
+	}
+
+	// Each of these doubles the variations, so in the end a product has 64.
+	foreach ( range( 1, 6 ) as $ignored ) {
+		$wpdb->query( "INSERT INTO $wpdb->posts ( post_type, post_parent, post_title, post_content, post_excerpt, to_ping, pinged, post_content_filtered ) SELECT post_type, post_parent, '', '', '', '', '', '' FROM $wpdb->posts WHERE post_type = 'product_variation'" );
+	}
+
+	$wpdb->query( "INSERT INTO $wpdb->postmeta ( post_id, meta_key, meta_value ) SELECT ID, name, CONCAT( name, ID ) FROM $wpdb->posts JOIN ( SELECT '_price' AS name UNION SELECT '_sku' UNION SELECT '_global_unique_id' UNION SELECT '_variation_description' ) names WHERE post_type = 'product_variation'" );
+
+	memory_reset_peak_usage();
+	$before = memory_get_usage();
+	$fields = apply_filters( 'ikes_fast_site_search_batch_fields', array(), $ids );
+
+	expect( substr_count( $fields[ $ids[199] ]['product_variation_codes'], '_sku' ) )->toBe( 64 );
+	expect( ( memory_get_peak_usage() - $before ) / 1048576 )->toBeLessThan( 20 );
+} );
+
+it( 'keeps the texts of a product when the database fails for a moment', function ( string $statement ) {
+	[ $shirt ] = a_shirt();
+	do_action( 'ikes_fast_site_search_reindex', $shirt );
+	while_failing( $statement, fn () => shop_request_ends() );
+	expect( products( 'quartz' ) )->toBe( array( $shirt ) );
+
+	hourly_check();
+	expect( products( 'quartz' ) )->toBe( array( $shirt ) )->and( index()->failures )->toBe( array() );
+} )->with( array( '/post_parent IN/', '/_product_attributes/', '/GROUP_CONCAT/', '/exclude-from-search/' ) );
+
+it( 'goes on when noting a change fails', function () {
+	$lamp  = a_product( 'Lamp' );
+	$break = fn () => throw new RuntimeException( 'Broken' );
+
+	$warnings = with_filter( 'ikes_fast_site_search_reindex', $break, fn () => warnings_of( fn () => update_post_meta( $lamp, '_global_unique_id', '4006381333931' ) ), 1 );
+	expect( $warnings )->toHaveCount( 1 )->and( get_post_meta( $lamp, '_global_unique_id', true ) )->toBe( '4006381333931' );
+} );
+
+// Whoever writes a filter forgets the return now and then. Fast Site Search goes on then.
+it( 'goes on when the filter of somebody else returns nothing', function ( string $hook, bool $by_name, bool $by_barcode ) {
+	$found = with_filter( $hook, fn () => null, function () {
+		$lamp = a_product( 'Lamp', array( 'global_unique_id' => '4006381333931' ) );
+
+		return array( products( 'lamp' ) === array( $lamp ), products( '4006381333931' ) === array( $lamp ) );
+	}, 1 );
+
+	expect( $found )->toBe( array( $by_name, $by_barcode ) );
+} )->with( array(
+	'then WordPress answers'            => array( 'ikes_fast_site_search_answers', true, false ),
+	'then only this plugin adds fields' => array( 'ikes_fast_site_search_added_fields', true, true ),
+	'then only this plugin adds texts'  => array( 'ikes_fast_site_search_batch_fields', true, true ),
+	'then nothing is indexed'           => array( 'ikes_fast_site_search_post_ids', false, false ),
+) );

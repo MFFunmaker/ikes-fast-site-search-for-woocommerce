@@ -11,4 +11,5 @@
 /package-lock.json
 /phpcs.xml.dist
 /phpunit.xml.dist
+/phpunit.wordpress.xml.dist
 /README.md

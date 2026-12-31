@@ -15,7 +15,7 @@ jobs:
       - run: bin/build "$GITHUB_REF_NAME"
       - uses: WordPress/plugin-check-action@v1
         with:
-          build-dir: ./dist/fast-site-search-for-woocommerce
+          build-dir: ./dist/ikes-fast-site-search-for-woocommerce
 
       # The SVN repository exists only after wordpress.org has approved the plugin.
       - name: Commit the release to wordpress.org
@@ -25,12 +25,12 @@ jobs:
         env:
           SVN_USERNAME: ${{ secrets.SVN_USERNAME }}
           SVN_PASSWORD: ${{ secrets.SVN_PASSWORD }}
-          SLUG: fast-site-search-for-woocommerce
-          BUILD_DIR: dist/fast-site-search-for-woocommerce
+          SLUG: ikes-fast-site-search-for-woocommerce
+          BUILD_DIR: dist/ikes-fast-site-search-for-woocommerce
 
       - name: Attach the zip to a GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 ||
-            gh release create "$GITHUB_REF_NAME" "dist/fast-site-search-for-woocommerce.zip" --verify-tag --generate-notes
+            gh release create "$GITHUB_REF_NAME" "dist/ikes-fast-site-search-for-woocommerce.zip" --verify-tag --generate-notes

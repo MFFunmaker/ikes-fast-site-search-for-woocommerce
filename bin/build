@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Builds dist/fast-site-search-for-woocommerce/ and dist/fast-site-search-for-woocommerce.zip, which hold exactly what wordpress.org gets.
+# Builds dist/ikes-fast-site-search-for-woocommerce/ and dist/ikes-fast-site-search-for-woocommerce.zip, which hold exactly what wordpress.org gets.
 # Usage: bin/build [version]   With a version, fails unless the plugin is at that version.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-slug=fast-site-search-for-woocommerce
+slug=ikes-fast-site-search-for-woocommerce
 version=$(sed -nE 's/^ \* Version: +([^ ]+) *$/\1/p' "$slug.php")
 constant=$(sed -nE "s/^const VERSION = '(.*)';$/\1/p" "$slug.php")
 stable=$(sed -nE 's/^Stable tag: +([^ ]+) *$/\1/p' readme.txt)

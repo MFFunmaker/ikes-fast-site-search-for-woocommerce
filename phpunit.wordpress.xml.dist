@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The tests that need WordPress, WooCommerce and a database. README.md tells how to make a site for them. -->
+<phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
+	bootstrap="tests/WordPress/bootstrap.php"
+	colors="true"
+	cacheDirectory=".phpunit.cache"
+	failOnWarning="true"
+	displayDetailsOnTestsThatTriggerWarnings="true">
+	<php>
+		<!-- All tests run in one process, and WooCommerce keeps a lot in it. -->
+		<ini name="memory_limit" value="1G"/>
+	</php>
+	<testsuites>
+		<testsuite name="wordpress">
+			<directory>tests/WordPress</directory>
+		</testsuite>
+	</testsuites>
+</phpunit>

@@ -1,5 +1,5 @@
 <?xml version="1.0"?>
-<ruleset name="fast-site-search-for-woocommerce">
+<ruleset name="ikes-fast-site-search-for-woocommerce">
 	<file>.</file>
 	<exclude-pattern>/dist/*</exclude-pattern>
 	<exclude-pattern>/node_modules/*</exclude-pattern>
@@ -9,8 +9,8 @@
 	<arg name="basepath" value="."/>
 	<arg value="ps"/>
 
-	<!-- Keep these two in step with the headers in fast-site-search-for-woocommerce.php and readme.txt. -->
-	<config name="minimum_wp_version" value="6.5"/>
+	<!-- Keep these two in step with the headers in ikes-fast-site-search-for-woocommerce.php and readme.txt. -->
+	<config name="minimum_wp_version" value="6.7"/>
 	<config name="testVersion" value="8.3-"/>
 
 	<rule ref="WordPress-Extra">
@@ -21,7 +21,7 @@
 	</rule>
 	<rule ref="PHPCompatibilityWP"/>
 
-	<!-- PHPCompatibilityWP allows these because newer WordPress versions polyfill them, but 6.5 does not. -->
+	<!-- PHPCompatibilityWP allows these because newer WordPress versions polyfill them, but 6.7 does not. -->
 	<!-- From WordPress 6.8: -->
 	<rule ref="PHPCompatibility.FunctionUse.NewFunctions.array_allFound"><severity>5</severity></rule>
 	<rule ref="PHPCompatibility.FunctionUse.NewFunctions.array_anyFound"><severity>5</severity></rule>
@@ -35,15 +35,15 @@
 	<rule ref="WordPress.WP.I18n">
 		<properties>
 			<property name="text_domain" type="array">
-				<element value="fast-site-search-for-woocommerce"/>
+				<element value="ikes-fast-site-search-for-woocommerce"/>
 			</property>
 		</properties>
 	</rule>
 	<rule ref="WordPress.NamingConventions.PrefixAllGlobals">
 		<properties>
 			<property name="prefixes" type="array">
-				<element value="FastSiteSearchForWoocommerce"/>
-				<element value="fast_site_search_for_woocommerce"/>
+				<element value="IkesFastSiteSearchForWoocommerce"/>
+				<element value="ikes_fast_site_search_for_woocommerce"/>
 			</property>
 		</properties>
 	</rule>

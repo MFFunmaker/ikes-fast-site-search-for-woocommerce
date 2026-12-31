@@ -1,5 +1,5 @@
 {
-    "name": "mffunmaker/fast-site-search-for-woocommerce",
+    "name": "mffunmaker/ikes-fast-site-search-for-woocommerce",
     "type": "wordpress-plugin",
     "license": "GPL-2.0-or-later",
     "require": {
@@ -13,7 +13,7 @@
     },
     "autoload": {
         "psr-4": {
-            "FastSiteSearchForWoocommerce\\": "src/"
+            "IkesFastSiteSearchForWoocommerce\\": "src/"
         }
     },
     "minimum-stability": "alpha",
@@ -31,6 +31,7 @@
     "scripts": {
         "lint": "phpcs",
         "fix": "phpcbf",
-        "test": "pest"
+        "test": "pest",
+        "test:wordpress": "pest --configuration=phpunit.wordpress.xml.dist"
     }
 }

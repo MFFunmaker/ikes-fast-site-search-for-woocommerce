@@ -6,7 +6,7 @@
  * Every class they name must be PHP's own or belong to an allowed layer, and every function they call must be PHP's own.
  */
 
-const ROOT_NAMESPACE = 'FastSiteSearchForWoocommerce';
+const ROOT_NAMESPACE = 'IkesFastSiteSearchForWoocommerce';
 
 const ALLOWED_LAYERS = array(
 	'Domain'      => array( 'Domain' ),
