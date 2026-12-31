@@ -2,172 +2,77 @@
 
 If shoppers can't find it, they can't buy it. Also searches barcodes, variation SKUs, attributes and reviews, and works with your shop's filters.
 
-`readme.txt` is the wordpress.org listing. This file is for GitHub only.
+This is a free add-on for [Ike's Fast Site Search](https://github.com/MFFunmaker/ikes-fast-site-search). You need both.
 
-## Develop
+## The problem
 
-```bash
-composer install   # coding standards and tests
-composer lint      # WordPress standards, and compatibility with PHP 8.3 and up
-composer fix       # fix what can be fixed automatically
-composer test      # unit tests, without WordPress
-bin/build          # dist/ikes-fast-site-search-for-woocommerce.zip, holding exactly what wordpress.org gets
-```
+A shopper types the number under the barcode. Or the SKU of the blue one in medium. Or "merino", because that's what the shirt is made of. You've entered all of that in WooCommerce, but its search page only looks at names and descriptions.
 
-`.distignore` lists what stays out of the release.
+Then there are the filters next to the results. When a search has found products in spite of a typo, or by their category, WooCommerce's older filters come up empty or count products that aren't in the results.
 
-### Tests in a real WordPress
+This add-on takes care of both. There's nothing to set up.
 
-They need WP-CLI, an empty database with "test" in its name, because they empty it, and a clone of Fast Site Search next to this
-folder. They load `tests/WordPress/helpers.php` from that clone. The version on wordpress.org comes without it.
+## What you get
 
-```bash
-export DB_HOST=127.0.0.1 DB_USER=root DB_PASSWORD=root DB_NAME=wp_test
-../ikes-fast-site-search/bin/test-site ../test-shop    # add a version for an older WordPress
-ln -s "$PWD" ../test-shop/wp-content/plugins/ikes-fast-site-search-for-woocommerce
-wp plugin install woocommerce --activate --path=../test-shop    # add --version=10.3.5 for the oldest one
-wp plugin activate ikes-fast-site-search-for-woocommerce --path=../test-shop
-WP_TESTS_PATH=../test-shop composer test:wordpress
-```
+- **Products are found by more.** The search also looks at the SKUs of variations, barcodes (GTIN, UPC, EAN, ISBN), attributes, the descriptions of variations, and reviews.
+- **The exact code comes first.** If somebody types a complete SKU or barcode, that product is at the top.
+- **The filters count what was found.** That goes for all the filters that come with WooCommerce, the older widgets and blocks as well as the newer "Product Filters" block.
+- **Apps find the same products.** If your shop has a front end of its own that uses WooCommerce's Store API, its search gets the same results in the same order.
+- **Hidden stays hidden.** Nobody finds hidden products, drafts, variations that are turned off, or reviews that you haven't approved.
+- **You decide what counts.** The new places show up under Settings > Fast Site Search next to the others. If you don't want reviews to be searched, set them to 0.
 
-CI doesn't run these, because it has no clone of Fast Site Search. Run them before a release, with the oldest and the newest
-WooCommerce that the main file names.
+It sends nothing anywhere. Everything is in your own database.
 
-## Architecture
+## How fast is it?
 
-The code is domain-driven. Each bounded context has its own directory in `src/`:
+This is a search with 220 results in a test shop with 20,000 products and 200,000 variations:
 
-```text
-src/
-  Plugin.php                         listens to WordPress, WooCommerce and Fast Site Search
-  Products/                          what of a product is in the index, and when it is read again
-    Domain/ShownAttributes.php         which attributes visitors see
-    Infrastructure/ProductTexts.php    reads the texts of many products at once
-    WordPress/ProductChanges.php       has a product read again, only when one of these texts changes
-  Searching/                         whoever searches or counts besides the page itself
-    WordPress/FoundProducts.php        all products that a search finds, and which one has exactly the typed code
-    WordPress/ProductFilters.php       the widgets and blocks next to the results
-    WordPress/StoreApi.php             the Store API, and the catalog for AI agents
-```
-
-`tests/ArchitectureTest.php` fails when Domain uses WordPress or an outer layer.
-
-Two rules keep a site safe and fast:
-
-- **Only the public hooks of Fast Site Search**, those in the table of its README. Never one of its classes, tables or options.
-- **A page without a search loads the main file and `Plugin.php`, and makes no query for this plugin.** So every listener in
-  `Plugin.php` first looks whether something matters, and only then makes the class that deals with it.
-  `tests/WordPress/LeanPagesTest.php` opens the shop, a product, the cart and pages of the admin with and without the plugin, and
-  compares the files and the queries.
-
-## How it works
-
-**What is in the index.** Fast Site Search gives the IDs of up to 500 posts. `ProductTexts` reads 50 of them at a time with at
-most six queries, because a product can have hundreds of variations. It takes only what visitors see: no variation that is
-turned off or has no price, no attribute that the page of the product doesn't show, no review that is held. Hidden products
-are left out completely. Attributes with archive pages are public taxonomies, which Fast Site Search reads itself. It does so
-whether the page of the product shows them or not, because their own pages do.
-
-**When a product is read again.** Fast Site Search notices by itself when WooCommerce saves a product. `ProductChanges` is
-for everything else, such as imports that write custom fields themselves, and compares the texts before and after. A new
-price, a new stock number or a new slug of an attribute changes no text. The first review of a product within an hour is read
-at once, and the others together an hour later. But when a review comes with stars, WooCommerce saves the product with its new
-rating, and then Fast Site Search reads it by itself.
-
-**The filters.** WooCommerce's older widgets search again, each for itself, and its older blocks don't know the words. So
-`ProductFilters` asks once for all products of the page, and puts that list in place of WooCommerce's conditions. The newer
-blocks copy the query of the page, so the list goes in there. When a filter is chosen, the page itself gets the list too.
-Without it, a filter could bring new products: when fewer than 30 have all of the words, Fast Site Search also shows those
-with some.
-
-**The older blocks** count in the browser with the Store API. A small script adds the words and the category of the page to
-what they ask for.
-
-**The Store API.** WooCommerce's own search there is replaced by the shop's. Everything else in the request stays
-WooCommerce's work: pages, totals, order and other conditions. A search for a "phrase" or with a -minus is answered by
-WordPress in the shop, so also here. A request for variations, or for an exact SKU or slug, is left as it is, because variations
-are not in the index themselves. WooCommerce answers it with hidden products too, whether this plugin is there or not.
-
-**Hidden products** are not in the index, but the index can be some minutes behind: after many products are hidden at once, and
-when this plugin has just been turned on. So whatever counts, and the Store API, also have the condition with which WooCommerce
-leaves hidden products out of the pages of the shop.
-
-**What WordPress goes on answering.** Products that are hidden from searches are not in the index. So WordPress answers where
-they have to be found: in `/wc/v3/products` for apps that manage the shop, in WooCommerce's tool for the AI assistant of an
-owner, and in blocks for which an owner has chosen products by a keyword, because visitors have to see what the editor shows.
-
-**Exact codes.** When the typed words are exactly the code or the barcode of a product or a variation, that product gets the
-first place in WordPress's own `ORDER BY`, and the others follow as WordPress sorts them. That is one look-up in WooCommerce's
-table, and a second one for what can be a barcode. When there is such a product, one more search asks whether the index finds it
-by this code. If not, nothing changes for the others either. Otherwise their order would give away the code.
-
-## For other plugins
-
-There are no hooks here, because those of Fast Site Search are enough. The names of the fields stay as they are:
-`product_variation_codes`, `product_barcodes`, `product_attributes`, `product_variation_descriptions` and `product_reviews`.
-
-## Measurements
-
-Milliseconds for a page with 220 results for "walnut chair", in a shop with 20,000 products, 200,000 variations and 60,000
-reviews, on MariaDB 10.11 and PHP 8.5:
-
-| | With this plugin | Fast Site Search alone | WooCommerce alone |
-|---|---|---|---|
-| The search | 7 to 14 | 7 to 13 | 119 to 187 |
-| Five older filter widgets | 20 to 47 | 820 to 1,857 | 575 to 2,311 |
-| The newer blocks for the same filters | 22 to 51 | 27 to 61 | 133 to 177 |
-| The whole page with both | 78 to 163 | 953 to 1,951 | 956 to 2,757 |
-| The same search in the Store API | 99 to 203 | 148 to 338 | 152 to 262 |
-
-These are the lowest and the highest of ten to twelve rounds, each of them the median of seven requests. Other work on the
-machine changes them, and MariaDB doesn't always choose the same way for the statements of WooCommerce's widgets.
-
-The Store API finds 61 products without this plugin, and all 220 with it. Making the index of this shop took 16 to 37 seconds,
-and 3 to 8 without this plugin.
-
-The more products a search finds, the less this plugin saves. These are seconds for the whole page in another shop, with 100,000
-simple products, with and without a chosen color:
-
-| Products found | With this plugin | WooCommerce alone |
+| | With this add-on | WooCommerce by itself |
 |---|---|---|
-| 1,200 | 0.2 to 0.4 | 2.0 to 2.6 |
-| 8,400 | 0.5 to 1.0 | 1.6 to 3.0 |
-| 12,000 | 0.6 to 1.0 | 1.5 to 2.8 |
-| 82,000 | 1.6 to 2.5 | 1.5 to 2.2 |
+| The search | 7 to 14 ms | 119 to 187 ms |
+| Five filter widgets next to it | 20 to 47 ms | 575 to 2,311 ms |
 
-The largest of these pages needed 65 MB of memory, and 56 with WooCommerce alone.
+The more products a search finds, the less you gain. In a shop with 100,000 products, a page with 1,200 results took 0.2 to 0.4 seconds instead of 2.0 to 2.6. A page with 82,000 results took about 2 seconds either way.
 
-WooCommerce 10.3 has no key for barcodes in its table. With that version, a search for a number with eight or more digits that is
-no SKU took 0.2 seconds longer in the shop with 200,000 variations.
+[All the measurements](docs/DEVELOPING.md#measurements) are in the docs.
 
-## Release
+## Can it replace the search plugin you have now?
 
-1. Set the new version in `ikes-fast-site-search-for-woocommerce.php` (the header and `VERSION`) and in the `Stable tag` of `readme.txt`, and add
-   the version to the changelog there.
-2. Commit, then tag the commit with the bare version and push both:
+If you have a plugin that only makes WooCommerce find SKUs, yes.
 
-   ```bash
-   git tag 1.0.0 && git push origin main 1.0.0
-   ```
+If you use **FiboSearch**, that depends. Its Pro version handles typos and searches attributes and the SKUs of variations, and so do these two plugins, for free. But FiboSearch also shows results while a shopper is still typing, and there's nothing like that here. If you want that, keep FiboSearch. It answers its own search box itself, so this add-on doesn't change what shoppers see there.
 
-The release workflow builds the zip, runs Plugin Check, and attaches the zip to a GitHub release. Once the
-`WPORG_APPROVED` variable is `true`, it also commits the release to the wordpress.org SVN repository.
+## What it doesn't do
 
-Fast Site Search has to be on wordpress.org before the first release of this plugin, because Plugin Check gets it from there.
+- It doesn't search prices or stock numbers.
+- WordPress still answers searches for a "quoted phrase" or with an -excluded word, and doesn't look at barcodes and the rest.
+- Filters from other plugins do their own counting. Filter Everything gets it right. The text filter of HUSKY searches in its own way, so it finds nothing after a typo.
 
-## Publish on wordpress.org
+The details are in [readme.txt](readme.txt), such as what happens with products that are sold out.
 
-1. Submit the zip from a release at <https://wordpress.org/plugins/developers/add/>. The account needs two-factor
-   authentication, and the plugin directory reviews one new plugin per author at a time.
-2. After approval, create an SVN password in the wordpress.org account settings and store the credentials here:
+## Install
 
-   ```bash
-   gh secret set SVN_USERNAME
-   gh secret set SVN_PASSWORD
-   gh variable set WPORG_APPROVED --body true
-   ```
+You need WordPress 6.7 or newer, WooCommerce 10.3 or newer, and PHP 8.3 or newer. The plugin isn't on WordPress.org yet, so for now you install it by hand:
 
-3. Run the release workflow again for the approved tag, or push the next one.
+1. Install [Ike's Fast Site Search](https://github.com/MFFunmaker/ikes-fast-site-search#install) first. Its folder has to be called `ikes-fast-site-search`, or WordPress won't let you activate this one.
+2. [Download the ZIP](https://github.com/MFFunmaker/ikes-fast-site-search-for-woocommerce/archive/refs/heads/main.zip) of this add-on and unzip it.
+3. Rename the folder from `ikes-fast-site-search-for-woocommerce-main` to `ikes-fast-site-search-for-woocommerce`.
+4. Put it in `wp-content/plugins` and activate it in WordPress.
 
-Put the listing's images in `.wordpress-org/`: `icon-256x256.png`, `banner-1544x500.png`, `screenshot-1.png`. They go
-to the SVN `assets` directory with the next release, not into the plugin.
+A new index is made in the background. In the test shop with 200,000 variations that took about half a minute, and the old index goes on answering until then.
+
+This is version 0.1.0. It's new, so try it on a copy of your shop first. When you turn it off, the search goes on without the new places. It leaves no tables or settings of its own behind.
+
+## For developers
+
+[DEVELOPING.md](docs/DEVELOPING.md) tells how to run the tests, how it works and what the fields are called. It has no hooks of its own, because [those of Ike's Fast Site Search](https://github.com/MFFunmaker/ikes-fast-site-search/blob/main/docs/HOOKS.md) are enough.
+
+## Questions and bugs
+
+[Open an issue](https://github.com/MFFunmaker/ikes-fast-site-search-for-woocommerce/issues). It helps to know what you typed, what you expected to find, your versions of WordPress and WooCommerce, and which filters you use.
+
+## License
+
+[GPL 2.0 or later](LICENSE), like WordPress.
+
+WooCommerce, FiboSearch and the other plugins named here belong to their owners. This add-on isn't connected to them or endorsed by them.

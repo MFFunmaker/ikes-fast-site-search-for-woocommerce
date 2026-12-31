@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- The tests that need WordPress, WooCommerce and a database. README.md tells how to make a site for them. -->
+<!-- The tests that need WordPress, WooCommerce and a database. docs/DEVELOPING.md tells how to make a site for them. -->
 <phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
 	xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
 	bootstrap="tests/WordPress/bootstrap.php"
