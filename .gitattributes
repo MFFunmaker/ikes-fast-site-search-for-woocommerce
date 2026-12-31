@@ -1,0 +1,11 @@
+# Whoever downloads this repository as a ZIP gets the plugin alone, as on wordpress.org. Keep this list the same as .distignore.
+/.*                         export-ignore
+/bin                        export-ignore
+/docs                       export-ignore
+/tests                      export-ignore
+/composer.json              export-ignore
+/composer.lock              export-ignore
+/phpcs.xml.dist             export-ignore
+/phpunit.xml.dist           export-ignore
+/phpunit.wordpress.xml.dist export-ignore
+/README.md                  export-ignore
