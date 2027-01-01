@@ -93,13 +93,24 @@ it( 'gives the owner a name and a usual weight for each place that it adds', fun
 	) );
 } );
 
-it( 'shows products with a word in their code first, then in an attribute, then in a review', function () {
-	$code      = a_variable_product( 'Lamp', array( 'Red' => array( 'sku' => 'LMP-QUARTZ' ) ) )[0];
+it( 'shows products with a word in an attribute before those that have it in a review', function () {
 	$attribute = a_product( 'Lamp', array(), array( 'Material' => array( 'Quartz' ) ) );
 	$review    = a_product( 'Lamp' );
 	a_review( $review, 'Quartz.' );
 
-	expect( products( 'quartz' ) )->toBe( array( $code, $attribute, $review ) );
+	expect( products( 'quartz' ) )->toBe( array( $attribute, $review ) );
+} );
+
+it( 'shows products with a word in their name before those that have it in a code', function () {
+	$bag = a_variable_product( 'Down sleeping bag for cold nights', array( 'Red' => array( 'sku' => 'DWN-201' ) ) )[0];
+	// The codes of many variations add up.
+	$pad = a_variable_product( 'Sleeping pad', array_combine( array_map( fn ( int $i ) => "Color $i", range( 1, 24 ) ), array_map( fn ( int $i ) => array( 'sku' => "BAG-104-C$i" ), range( 1, 24 ) ) ) )[0];
+	a_review( $pad, 'Goes under any sleeping bag.' );
+
+	expect( products( 'sleeping bag' ) )->toBe( array( $bag, $pad ) )
+		->and( products( 'bag' ) )->toBe( array( $bag, $pad ) )
+		->and( products( 'bag-104' ) )->toBe( array( $pad, $bag ) )
+		->and( products( '104' ) )->toBe( array( $pad ) );
 } );
 
 it( 'forgets reviews when the shop turns them off', function () {
