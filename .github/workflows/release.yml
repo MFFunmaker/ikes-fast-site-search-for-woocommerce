@@ -5,23 +5,38 @@ on:
     tags: ['[0-9]+.[0-9]+.[0-9]+']
 
 permissions:
-  contents: write
+  contents: read
 
+# Each action has the number of its commit, because a name like v2 can stand for other code tomorrow.
 jobs:
-  release:
+  check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # 7.0.1
+        with:
+          persist-credentials: false
       - run: bin/build "$GITHUB_REF_NAME"
-      - uses: WordPress/plugin-check-action@v1
+      - uses: WordPress/plugin-check-action@10857da14b6c2246d15402b3e69f777edcf8c12e # 1.1.9
         with:
           build-dir: ./dist/ikes-fast-site-search-for-woocommerce
+
+  # This one may write and gets the password for wordpress.org. So it builds the plugin anew, and no packages and tests run here.
+  release:
+    needs: check
+    runs-on: ubuntu-latest
+    environment: wordpress-org
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # 7.0.1
+        with:
+          persist-credentials: false
+      - run: bin/build "$GITHUB_REF_NAME"
 
       # The SVN repository exists only after wordpress.org has approved the plugin.
       - name: Commit the release to wordpress.org
         if: vars.WPORG_APPROVED == 'true'
-        # 2.3.0, pinned because this action receives the SVN password.
-        uses: 10up/action-wordpress-plugin-deploy@54bd289b8525fd23a5c365ec369185f2966529c2
+        uses: 10up/action-wordpress-plugin-deploy@54bd289b8525fd23a5c365ec369185f2966529c2 # 2.3.0
         env:
           SVN_USERNAME: ${{ secrets.SVN_USERNAME }}
           SVN_PASSWORD: ${{ secrets.SVN_PASSWORD }}

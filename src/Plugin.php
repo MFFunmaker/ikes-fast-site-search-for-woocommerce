@@ -43,6 +43,9 @@ final readonly class Plugin {
 	/** The routes for apps that manage the shop's products. */
 	private const string FOR_MANAGERS = '#^/wc(/v\d+|-analytics)/products$#';
 
+	/** WordPress's own route for products. Lists in the admin ask it too, and then want all that has to be edited. */
+	private const string PRODUCTS = '/wp/v2/product';
+
 	/** Marks the query of a block for which an owner has chosen products by a word. */
 	private const string CHOSEN = 'ikes_fast_site_search_for_woocommerce_chosen';
 
@@ -266,13 +269,26 @@ final readonly class Plugin {
 		add_filter(
 			'rest_request_before_callbacks',
 			static function ( mixed $response, mixed $handler, WP_REST_Request $request ) use ( &$is_for_managers ): mixed {
-				$is_for_managers = (bool) preg_match( self::FOR_MANAGERS, $request->get_route() );
+				$is_for_managers = preg_match( self::FOR_MANAGERS, $request->get_route() ) || ( $request->get_route() === self::PRODUCTS && $request['context'] === 'edit' );
 
 				return $response;
 			},
 			10,
 			3
 		);
+
+		// Where WordPress answers, because of a "phrase" for example, it knows nothing of hidden products. In the shop, WooCommerce
+		// sees to that, but not in these two lists.
+		$without_hidden = static function ( mixed $search ) use ( &$is_for_managers ): mixed {
+			if ( is_array( $search ) && ! $is_for_managers && is_string( $search['s'] ?? null ) && trim( $search['s'] ) !== '' ) {
+				// phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_tax_query -- The pages of the shop have the same condition.
+				$search['tax_query'] = array( FoundProducts::not_hidden( with_sold_out: true ), ...( empty( $search['tax_query'] ) ? array() : array( $search['tax_query'] ) ) );
+			}
+
+			return $search;
+		};
+		add_filter( 'rest_product_query', $without_hidden, PHP_INT_MAX );
+		add_filter( 'rest_post_search_query', $without_hidden, PHP_INT_MAX );
 
 		// WooCommerce has this for the AI assistant of an owner.
 		add_action(
