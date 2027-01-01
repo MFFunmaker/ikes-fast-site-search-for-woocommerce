@@ -16,11 +16,6 @@ fail() { echo "bin/build: $1" >&2; exit 1; }
 grep -qxF "= $version =" readme.txt || fail "readme.txt has no changelog entry for $version"
 [ "${1:-$version}" = "$version" ] || fail "asked to build $1 but the plugin is at $version"
 
-if [ -f package.json ]; then
-	npm ci
-	npm run build
-fi
-
 rm -rf dist
 mkdir -p "dist/$slug"
 rsync -a --exclude-from=.distignore ./ "dist/$slug/"

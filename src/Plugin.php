@@ -264,23 +264,45 @@ final readonly class Plugin {
 	 * Has WordPress answer where products have to be found that are hidden from searches. Those are not in the index.
 	 */
 	private function leave_to_wordpress(): void {
-		$is_for_managers = false;
+		$frames          = array();
+		$is_for_managers = static function () use ( &$frames ): bool {
+			return (bool) ( end( $frames )[1] ?? false );
+		};
+		$pop             = static function ( mixed $owner ) use ( &$frames ): void {
+			if ( $frames && end( $frames )[0] === $owner ) {
+				array_pop( $frames );
+			}
+		};
+
+		// Runs only after permission_callback succeeds, and pairs with rest_request_after_callbacks on both serve_request() and rest_do_request().
+		add_filter(
+			'rest_dispatch_request',
+			static function ( mixed $dispatch_result, WP_REST_Request $request ) use ( &$frames ): mixed {
+				$is_manager = $dispatch_result === null
+					&& ( preg_match( self::FOR_MANAGERS, $request->get_route() ) || ( $request->get_route() === self::PRODUCTS && $request['context'] === 'edit' ) );
+				$frames[]   = array( $request, $is_manager );
+
+				return $dispatch_result;
+			},
+			10,
+			2
+		);
 
 		add_filter(
-			'rest_request_before_callbacks',
-			static function ( mixed $response, mixed $handler, WP_REST_Request $request ) use ( &$is_for_managers ): mixed {
-				$is_for_managers = preg_match( self::FOR_MANAGERS, $request->get_route() ) || ( $request->get_route() === self::PRODUCTS && $request['context'] === 'edit' );
+			'rest_request_after_callbacks',
+			static function ( mixed $response, mixed $handler, WP_REST_Request $request ) use ( $pop ): mixed {
+				$pop( $request );
 
 				return $response;
 			},
-			10,
+			PHP_INT_MAX,
 			3
 		);
 
 		// Where WordPress answers, because of a "phrase" for example, it knows nothing of hidden products. In the shop, WooCommerce
 		// sees to that, but not in these two lists.
-		$without_hidden = static function ( mixed $search ) use ( &$is_for_managers ): mixed {
-			if ( is_array( $search ) && ! $is_for_managers && is_string( $search['s'] ?? null ) && trim( $search['s'] ) !== '' ) {
+		$without_hidden = static function ( mixed $search ) use ( $is_for_managers ): mixed {
+			if ( is_array( $search ) && ! $is_for_managers() && is_string( $search['s'] ?? null ) && trim( $search['s'] ) !== '' ) {
 				// phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_tax_query -- The pages of the shop have the same condition.
 				$search['tax_query'] = array( FoundProducts::not_hidden( with_sold_out: true ), ...( empty( $search['tax_query'] ) ? array() : array( $search['tax_query'] ) ) );
 			}
@@ -293,9 +315,26 @@ final readonly class Plugin {
 		// WooCommerce has this for the AI assistant of an owner.
 		add_action(
 			'wp_before_execute_ability',
-			static function ( string $name ) use ( &$is_for_managers ): void {
-				$is_for_managers = $name === 'woocommerce/products-query';
+			static function ( string $name ) use ( &$frames ): void {
+				$frames[] = array( "ability:$name", $name === 'woocommerce/products-query' );
 			}
+		);
+		add_filter(
+			'wp_ability_execute_result',
+			static function ( mixed $result, string $name ) use ( $pop ): mixed {
+				$pop( "ability:$name" );
+
+				return $result;
+			},
+			PHP_INT_MAX,
+			2
+		);
+		add_action(
+			'wp_after_execute_ability',
+			static function ( string $name ) use ( $pop ): void {
+				$pop( "ability:$name" );
+			},
+			PHP_INT_MAX
 		);
 
 		// Some blocks have a keyword in their settings, by which an owner chooses products for a page. Visitors have to see
@@ -313,8 +352,8 @@ final readonly class Plugin {
 
 		add_filter(
 			'ikes_fast_site_search_answers',
-			static function ( mixed $answers, WP_Query $query ) use ( &$is_for_managers ): bool {
-				return $answers && ! $is_for_managers && ! $query->get( self::CHOSEN );
+			static function ( mixed $answers, WP_Query $query ) use ( $is_for_managers ): bool {
+				return $answers && ! $is_for_managers() && ! $query->get( self::CHOSEN );
 			},
 			10,
 			2
