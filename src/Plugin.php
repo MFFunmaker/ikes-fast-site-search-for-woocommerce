@@ -103,13 +103,15 @@ final readonly class Plugin {
 	}
 
 	/**
-	 * @return array<string, array{label: Closure(): string, weight: int}>
+	 * @return array<string, array{label: Closure(): string, weight: int, is_code?: bool}>
 	 */
 	private static function fields(): array {
 		$fields = array(
 			'product_variation_codes'        => array(
-				'label'  => static fn () => __( 'Codes of variations (SKU)', 'ikes-fast-site-search-for-woocommerce' ),
-				'weight' => 5,
+				'label'   => static fn () => __( 'Codes of variations (SKU)', 'ikes-fast-site-search-for-woocommerce' ),
+				'weight'  => 5,
+				// Somebody who types "bag" isn't looking for the pad with the code BAG-104.
+				'is_code' => true,
 			),
 			'product_barcodes'               => array(
 				'label'  => static fn () => __( 'Barcodes (GTIN, UPC, EAN, ISBN)', 'ikes-fast-site-search-for-woocommerce' ),
