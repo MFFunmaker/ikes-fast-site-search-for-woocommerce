@@ -284,6 +284,36 @@ function listed_by( string $block, array $settings, array $query ): array {
 	return preg_match_all( '/<h2[^>]*>(.*?)<\/h2>/s', $html, $names ) ? $names[1] : array();
 }
 
+it( 'finds no hidden product through WordPress\'s own addresses for apps', function ( string $route, string $words, array $more, bool $is_edited ) {
+	$lamp   = a_product( 'Zanzibar Lamp' );
+	$hidden = array( a_product( 'Zanzibar Lamp', array( 'catalog_visibility' => 'hidden' ) ), a_product( 'Zanzibar Lamp', array( 'catalog_visibility' => 'catalog' ) ) );
+	wp_set_current_user( $is_edited ? 1 : 0 );
+
+	try {
+		$request = new WP_REST_Request( 'GET', $route );
+		$request->set_query_params( array( 'search' => $words ) + $more );
+		$response = rest_do_request( $request );
+	} finally {
+		wp_set_current_user( 0 );
+	}
+
+	expect( $response->get_status() )->toBe( 200 );
+	$found = array_map( intval( ... ), array_column( $response->get_data(), 'id' ) );
+	sort( $found );
+	expect( $found )->toBe( $is_edited ? array( $lamp, ...$hidden ) : array( $lamp ) )
+		->and( (int) $response->get_headers()['X-WP-Total'] )->toBe( count( $found ) );
+} )->with( array(
+	'a word'                         => array( '/wp/v2/product', 'zanzibar', array(), false ),
+	'a phrase'                       => array( '/wp/v2/product', '"zanzibar lamp"', array(), false ),
+	'without a word'                 => array( '/wp/v2/product', 'zanzibar -oak', array(), false ),
+	'a phrase, not in a category'    => array( '/wp/v2/product', '"zanzibar lamp"', array( 'product_cat_exclude' => array( 999999 ) ), false ),
+	'a word among all posts'         => array( '/wp/v2/search', 'zanzibar', array(), false ),
+	'a phrase among all posts'       => array( '/wp/v2/search', '"zanzibar lamp"', array(), false ),
+	'a phrase among products'        => array( '/wp/v2/search', '"zanzibar lamp"', array( 'type' => 'post', 'subtype' => 'product' ), false ),
+	'a word, for somebody who edits' => array( '/wp/v2/product', 'zanzibar', array( 'context' => 'edit' ), true ),
+	'a phrase, for the same'         => array( '/wp/v2/product', '"zanzibar lamp"', array( 'context' => 'edit' ), true ),
+) );
+
 // With a keyword in the settings of these blocks, an owner chooses products for a page. That is no search.
 it( 'shows what the editor shows where an owner has chosen products by a word', function ( string $block, array $settings, array $query ) {
 	a_product( 'Gift Box', array( 'catalog_visibility' => 'catalog' ) );

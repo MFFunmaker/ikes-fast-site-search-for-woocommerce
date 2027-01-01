@@ -90,3 +90,28 @@ it( 'notices what an inner layer must not use', function ( string $layer, string
 	'Application from Domain'      => array( 'Domain', "use Root\\Any\\Application\\Find;\n", array( 'Root\\Any\\Application\\Find' ) ),
 	'nothing in clean Application' => array( 'Application', "use Closure;\nuse Root\\Other\\Domain\\Id;\nfinal class A { function f( Id \$id ) { return \\count( array( trim( \$id->text() ) ) ); } }", array() ),
 ) );
+
+it( 'starts no script from tests in a browser', function () {
+	$scripts = array_filter(
+		glob( __DIR__ . '/WordPress/*.php' ),
+		// The others only have functions or tests, or are a page for one of these scripts.
+		fn ( string $file ) => ! preg_match( '~(?:Test|/helpers|/template)\.php$~', $file )
+	);
+
+	expect( $scripts )->not->toBeEmpty();
+
+	foreach ( $scripts as $script ) {
+		expect( file_get_contents( $script ) )->toContain( "\nPHP_SAPI === 'cli' || exit;\n" );
+	}
+} );
+
+it( 'releases with nothing that could be other code tomorrow', function () {
+	foreach ( glob( dirname( __DIR__ ) . '/.github/workflows/*.yml' ) as $file ) {
+		preg_match_all( '~^\s*(?:- )?uses: (.*)$~m', file_get_contents( $file ), $actions );
+		expect( $actions[1] )->not->toBeEmpty()->each->toMatch( '~^[\w./-]+@[0-9a-f]{40} # [\d.]+$~' );
+	}
+
+	// The job that has the password runs nobody's packages.
+	[ , $release ] = explode( "\n  release:\n", file_get_contents( dirname( __DIR__ ) . '/.github/workflows/release.yml' ) );
+	expect( $release )->toContain( 'secrets.SVN_PASSWORD' )->not->toContain( 'composer' )->not->toContain( 'setup-' );
+} );

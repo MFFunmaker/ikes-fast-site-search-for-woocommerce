@@ -5,6 +5,8 @@
  * The last line that it writes is JSON with the page's HTML and what the page took.
  */
 
+PHP_SAPI === 'cli' || exit;
+
 [ , $site, $address, $without, $versions ] = $argv;
 
 $path     = (string) parse_url( $address, PHP_URL_PATH );

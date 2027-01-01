@@ -88,11 +88,13 @@ are not in the index themselves. WooCommerce answers it with hidden products too
 
 **Hidden products** are not in the index, but the index can be some minutes behind: after many products are hidden at once, and
 when this plugin has just been turned on. So whatever counts, and the Store API, also have the condition with which WooCommerce
-leaves hidden products out of the pages of the shop.
+leaves hidden products out of the pages of the shop. So do searches through WordPress's own `/wp/v2/search` and `/wp/v2/product`,
+where WordPress would find hidden products by a "phrase".
 
 **What WordPress goes on answering.** Products that are hidden from searches are not in the index. So WordPress answers where
-they have to be found: in `/wc/v3/products` for apps that manage the shop, in WooCommerce's tool for the AI assistant of an
-owner, and in blocks for which an owner has chosen products by a keyword, because visitors have to see what the editor shows.
+they have to be found: in `/wc/v3/products` for apps that manage the shop, in `/wp/v2/product` for whoever edits, in
+WooCommerce's tool for the AI assistant of an owner, and in blocks for which an owner has chosen products by a keyword, because
+visitors have to see what the editor shows.
 
 **Exact codes.** When the typed words are exactly the code or the barcode of a product or a variation, that product gets the
 first place in WordPress's own `ORDER BY`, and the others follow as WordPress sorts them. That is one look-up in WooCommerce's
