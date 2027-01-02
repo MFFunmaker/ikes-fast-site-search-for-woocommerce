@@ -240,6 +240,28 @@ it( 'does not even give away by the others that nobody can see the product with 
 	'one that another plugin hides'  => fn () => with_filter( 'ikes_fast_site_search_post_ids', '__return_empty_array', fn () => a_product( 'Polisher', array( 'sku' => 'XK-900' ) ) ),
 ) );
 
+// These products are found by another word of theirs, so only their place could tell.
+it( 'does not give away by the place of a product that it has a code which nobody can see', function ( Closure $make, string $words = 'zircon' ) {
+	$product = $make();
+	$better  = a_product( strtoupper( $words ), array( 'date_created' => '2019-01-01 00:00:00' ) );
+
+	expect( products( $words ) )->toBe( array( $better, $product ) );
+} )->with( array(
+	'of a variation that is turned off'       => fn () => a_variable_product( 'Polisher', array( 'Red' => array( 'sku' => 'zircon', 'status' => 'private' ), 'Blue' => array() ), array( 'description' => 'Works on zircon.' ) )[0],
+	'of a variation without a price'          => fn () => a_variable_product( 'Polisher', array( 'Red' => array( 'sku' => 'zircon', 'regular_price' => '' ), 'Blue' => array() ), array( 'description' => 'Works on zircon.' ) )[0],
+	'the barcode of one that is turned off'   => array( fn () => a_variable_product( 'Pen', array( 'Red' => array( 'global_unique_id' => '4006381333931', 'status' => 'private' ), 'Blue' => array() ), array( 'description' => 'Comes after the 4006381333931.' ) )[0], '4006381333931' ),
+	'the start of the code of another one'    => array( fn () => a_variable_product( 'Polisher', array( 'Red' => array( 'sku' => 'XK-900', 'status' => 'private' ), 'Blue' => array( 'sku' => 'XK-9001' ) ) )[0], 'XK-900' ),
+	'of a product that only members may read' => fn () => with_filter( 'ikes_fast_site_search_members_only', fn ( array $members_only, array $post_ids ) => $post_ids, fn () => a_product( 'A polisher for many kinds of stone, such as zircon', array( 'sku' => 'zircon' ) ) ),
+) );
+
+it( 'does not put a product first because of its code where codes are not searched', function () {
+	$polisher = a_product( 'Polisher', array( 'sku' => 'zircon', 'description' => 'Works on zircon.' ) );
+	$ring     = a_product( 'Zircon', array( 'date_created' => '2019-01-01 00:00:00' ) );
+	expect( products( 'zircon' ) )->toBe( array( $polisher, $ring ) );
+
+	with_filter( 'ikes_fast_site_search_weights', fn ( array $weights ) => array( 'meta:_sku' => 0 ) + $weights, fn () => expect( products( 'zircon' ) )->toBe( array( $ring, $polisher ) ) );
+} );
+
 // A shop can hide what is sold out. Then the others are shown as if there were no such code.
 it( 'does not look for a code that only a hidden, sold-out product has', function () {
 	a_product( 'Polisher', array( 'sku' => 'XK-900', 'stock_status' => 'outofstock' ) );

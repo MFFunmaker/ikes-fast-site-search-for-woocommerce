@@ -21,6 +21,9 @@ final class FoundProducts {
 	 */
 	private const string ANY_ORDER = 'ID';
 
+	/** Where the index has codes and barcodes: those of products, those of their variations, and the barcodes of both. */
+	private const array CODES = array( 'meta:_sku', 'product_variation_codes', 'product_barcodes' );
+
 	/** @var array<string, list<int>|null> By search, because several filters of a page ask for the same. */
 	private array $found = array();
 
@@ -80,10 +83,12 @@ final class FoundProducts {
 			$id = (int) wc_get_product_id_by_global_unique_id( $code );
 		}
 
-		// A variation is shown by its product.
-		$product = $id && get_post_type( $id ) === 'product_variation' ? (int) wp_get_post_parent_id( $id ) : $id;
+		// A variation is shown by its product, if it is turned on and for sale. ProductTexts::variations() has the same rule.
+		if ( $id && get_post_type( $id ) === 'product_variation' ) {
+			$id = get_post_status( $id ) === 'publish' && get_post_meta( $id, '_price', true ) !== '' ? (int) wp_get_post_parent_id( $id ) : 0;
+		}
 
-		return $product && self::is_found( $product, $code ) ? "{$GLOBALS['wpdb']->posts}.ID = $product DESC, $order" : $order;
+		return $id && self::is_found( $id, $code ) ? "{$GLOBALS['wpdb']->posts}.ID = $id DESC, $order" : $order;
 	}
 
 	/**
@@ -96,8 +101,16 @@ final class FoundProducts {
 			'post__in'            => array( $product ),
 			'orderby'             => self::ANY_ORDER,
 		);
+		// Its name or its description can have the same word. For a product that only members may read, the index has no codes.
+		$only_codes = static fn ( mixed $weights ): array => array_intersect_key( (array) $weights, array_flip( self::CODES ) );
 
-		return (bool) ( new WP_Query() )->query( $search + self::search( $code, false ) );
+		add_filter( 'ikes_fast_site_search_weights', $only_codes, PHP_INT_MAX );
+
+		try {
+			return (bool) ( new WP_Query() )->query( $search + self::search( $code, false ) );
+		} finally {
+			remove_filter( 'ikes_fast_site_search_weights', $only_codes, PHP_INT_MAX );
+		}
 	}
 
 	/**
