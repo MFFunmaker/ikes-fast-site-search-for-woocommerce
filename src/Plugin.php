@@ -256,23 +256,19 @@ final readonly class Plugin {
 	}
 
 	private function answer_searches(): void {
-		$products  = self::once( fn () => new FoundProducts() );
-		$store_api = self::once(
-			function () use ( $products ): StoreApi {
-				$store_api = new StoreApi( $products() );
-				$store_api->boot();
-
-				return $store_api;
-			}
-		);
+		/** @var array<int, StoreApi|null> $requests Those that are being answered, one within the other. Null for what isn't ours. */
+		$requests = array();
 
 		// WooCommerce and others have put their conditions into the query by now.
 		add_action(
 			'pre_get_posts',
-			static function ( WP_Query $query ) use ( $products ): void {
+			static function ( WP_Query $query ) use ( &$requests ): void {
 				if ( $query->is_main_query() && $query->get( 'wc_query' ) === 'product_query' && $query->get( 's' ) !== '' ) {
-					( new ProductFilters( $query, $products() ) )->boot();
+					( new ProductFilters( $query, new FoundProducts() ) )->boot();
 				}
+
+				$request = $requests ? end( $requests ) : null;
+				$request?->search( $query );
 			},
 			PHP_INT_MAX
 		);
@@ -281,13 +277,23 @@ final readonly class Plugin {
 
 		add_filter(
 			'rest_request_before_callbacks',
-			static function ( mixed $response, mixed $handler, WP_REST_Request $request ) use ( $store_api ): mixed {
+			static function ( mixed $response, mixed $handler, WP_REST_Request $request ) use ( &$requests ): mixed {
 				$name  = self::ROUTES[ $request->get_route() ] ?? null;
 				$words = $name === null ? null : $request[ $name ];
+				$words = is_string( $words ) && ! is_wp_error( $response ) ? trim( $words ) : '';
 
-				if ( is_string( $words ) && trim( $words ) !== '' && ! is_wp_error( $response ) ) {
-					$store_api()->prepare( $request, trim( $words ) );
-				}
+				$requests[ spl_object_id( $request ) ] = $words === '' ? null : StoreApi::for( $request, $words );
+
+				return $response;
+			},
+			10,
+			3
+		);
+
+		add_filter(
+			'rest_request_after_callbacks',
+			static function ( mixed $response, mixed $handler, WP_REST_Request $request ) use ( &$requests ): mixed {
+				unset( $requests[ spl_object_id( $request ) ] );
 
 				return $response;
 			},

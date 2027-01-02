@@ -191,6 +191,14 @@ it( 'sorts and filters where another plugin shows sold-out products last', funct
 	with_sold_out_last( fn () => expect( store( array( 'search' => 'walnt', 'min_price' => '1500', 'orderby' => 'date' ) ) )->toBe( array( $ids['blue'], $ids['sale'], $ids['red'] ) ) );
 } );
 
+it( 'counts where another plugin shows sold-out products last', function () {
+	rooms();
+	$numbers = array( 'calculate_price_range' => true, 'calculate_stock_status_counts' => true, 'calculate_rating_counts' => true );
+	$count   = fn ( array $products ) => json_decode( wp_json_encode( ask( '/wc/store/v1/products/collection-data', $products + $numbers )->get_data() ), true );
+
+	with_sold_out_last( fn () => expect( $count( array( 'search' => 'walnt' ) ) )->toBe( $count( array( 'category' => 'seating' ) ) ) );
+} );
+
 it( 'keeps to the other conditions of a request', function ( array $condition, int $count, string $lookup_table ) {
 	rooms();
 	update_option( 'woocommerce_attribute_lookup_enabled', $lookup_table );
@@ -262,6 +270,21 @@ it( 'counts anew when something else is found', function () {
 	expect( $count() )->toBe( '2' );
 } );
 
+it( 'counts anew for the next request when a product has got another name', function () {
+	$stool = array_map( fn ( string $price ) => a_product( 'Walnut Chair', array( 'regular_price' => $price ) ), array( '20', '90' ) )[1];
+	$count = function (): string {
+		$request = new WP_REST_Request( 'GET', '/wc/store/v1/products/collection-data' );
+		$request->set_query_params( array( 'search' => '"walnut chair"', 'calculate_price_range' => 'true' ) );
+		$range = rest_do_request( $request )->get_data()['price_range'];
+
+		return "$range->min_price-$range->max_price";
+	};
+
+	expect( $count() )->toBe( '2000-9000' );
+	wp_update_post( array( 'ID' => $stool, 'post_title' => 'Oak Stool' ) );
+	expect( $count() )->toBe( '2000-2000' );
+} );
+
 it( 'answers each of several requests for itself, and leaves other searches alone', function () {
 	[ $shirt, $variations ] = a_variable_product( 'Shirt', array( 'Crimson' => array( 'sku' => 'quartz' ) ) );
 	$ask                    = function ( array $params ): array {
@@ -277,8 +300,35 @@ it( 'answers each of several requests for itself, and leaves other searches alon
 	expect( $ask( array( 'search' => '"quartz shirt"' ) ) )->toBe( array() );
 	expect( $ask( array( 'search' => 'quartz' ) ) )->toBe( array( $shirt ) );
 
-	$other = new WP_Query( array( 'post_type' => 'product', 'search' => 'of another plugin' ) );
-	expect( $other->get( 'search' ) )->toBe( 'of another plugin' )->and( $other->get( 's' ) )->toBe( '' );
+	foreach ( array( 'product', 'post' ) as $type ) {
+		$other = new WP_Query( array( 'post_type' => $type, 'search' => 'quartz' ) );
+		expect( $other->get( 'search' ) )->toBe( 'quartz' )->and( $other->get( 's' ) )->toBe( '' );
+	}
+} );
+
+it( 'answers a request also when another one is asked within it', function () {
+	$ids    = rooms();
+	$others = array();
+	$ask    = function ( string $words, int $min_price ): array {
+		$request = new WP_REST_Request( 'GET', '/wc/store/v1/products' );
+		$request->set_query_params( array( 'search' => $words, 'min_price' => (string) $min_price ) );
+
+		return array_column( rest_do_request( $request )->get_data(), 'id' );
+	};
+	$within = function ( mixed $args ) use ( $ask, &$others ) {
+		if ( ! $others ) {
+			$others = array( new WP_Query( array( 'post_type' => 'post', 'search' => 'walnt' ) ) );
+			$others = array( $others[0]->get( 'search' ), $ask( 'oak', 1000 ), $ask( 'walnt', 3500 ) );
+		}
+
+		return $args;
+	};
+
+	// WooCommerce asks for this while it makes its query.
+	$found = with_filter( 'woocommerce_get_catalog_ordering_args', $within, fn () => $ask( 'walnt', 2500 ) );
+
+	expect( $others )->toBe( array( 'walnt', array( $ids['table'] ), array( $ids['red'] ) ) );
+	expect( $found )->toEqualCanonicalizing( array( $ids['sale'], $ids['red'] ) );
 } );
 
 it( 'gives only what is asked for among the products that it finds', function () {
@@ -413,13 +463,41 @@ it( 'filters and counts very many products where the host throws long statements
 			expect( $total( array() ) )->toBe( 3584 )
 				->and( $total( array( 'min_price' => '2500' ) ) )->toBe( 1792 )
 				->and( $total( array( 'min_price' => '2500', 'orderby' => 'price' ) ) )->toBe( 1792 );
+			expect( $total( array( 'min_price' => '1000', 'per_page' => 100, 'page' => 30 ) ) )->toBe( 3584 )
+				->and( $total( array( 'min_price' => '1000', 'per_page' => 100, 'page' => 30, 'orderby' => 'price' ) ) )->toBe( 3584 );
 			expect( $prices( array() ) )->toBe( '2000-3000' )
+				->and( with_sold_out_last( fn () => $prices( array() ) ) )->toBe( '2000-3000' )
 				->and( $prices( array( 'ikes_fast_site_search_within' => array( 'product_cat' => 'seating' ) ) ) )->toBe( '2000-2000' );
 		}
 	);
 
 	expect( $thrown_away )->toBe( array() );
 } )->with( array( 'words' => 'walnut chair', 'a phrase' => '"walnut chair"' ) );
+
+it( 'counts the products with some of the words as well where the host throws long statements away', function () {
+	copy_products( array( a_product( 'Walnut Shelf', array( 'regular_price' => '10' ) ), a_product( 'Garden Chair', array( 'regular_price' => '90' ) ) ), 9 );
+	a_product( 'Walnut Chair', array( 'regular_price' => '20' ) );
+
+	[ , $thrown_away ] = without_long_selects(
+		function () {
+			expect( ask( '/wc/store/v1/products', array( 'search' => 'walnut chair' ) )->get_headers()['X-WP-Total'] )->toEqual( 1025 );
+			$range = ask( '/wc/store/v1/products/collection-data', array( 'search' => 'walnut chair', 'calculate_price_range' => true ) )->get_data()['price_range'];
+			expect( "$range->min_price-$range->max_price" )->toBe( '1000-9000' );
+		}
+	);
+
+	expect( $thrown_away )->toBe( array() );
+} );
+
+it( 'gives only what is asked for among very many products where the host throws long statements away', function () {
+	$first = a_product( 'Walnut Chair' );
+	copy_products( array( $first ), 12 );
+	$params = array( 'search' => 'walnut', 'include' => array( $first + 7, $first + 2, $first + 5 ), 'exclude' => array( $first + 2 ), 'orderby' => 'include' );
+
+	[ $found, $thrown_away ] = without_long_selects( fn () => store( $params ) );
+
+	expect( $found )->toBe( array( $first + 7, $first + 5 ) )->and( $thrown_away )->toBe( array() );
+} );
 
 it( 'finds sold-out products only where the shop shows them', function () {
 	$ids = rooms();

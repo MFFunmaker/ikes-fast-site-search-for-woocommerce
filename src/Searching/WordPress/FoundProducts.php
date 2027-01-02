@@ -19,10 +19,13 @@ final class FoundProducts {
 	 * For a search whose order doesn't matter. Fast Site Search sorts by this when a search asks for no order. But many shops
 	 * add something to the order of every query, to show sold-out products last, and that breaks a statement without one.
 	 */
-	private const string ANY_ORDER = 'ID';
+	public const string ANY_ORDER = 'ID';
 
-	/** A list of so many products fits into a statement everywhere. Some hosts throw away a SELECT with more than 16,384 bytes. */
-	private const int SHORT_LIST = 1000;
+	/** So many bytes a SELECT can have everywhere. Some hosts throw it away when it has more than 16,384, and something may still be added. */
+	private const int SHORT = 14_000;
+
+	/** So many of these a list leaves to the rest of the statement. */
+	private const int AROUND_LIST = 2_000;
 
 	/** @var array<string, list<int>|null> By search, because several filters of a page ask for the same. */
 	private array $found = array();
@@ -66,13 +69,20 @@ final class FoundProducts {
 	}
 
 	/**
-	 * Whether the database gets a statement with all of these products. Where it doesn't, WordPress gives the rows of the
-	 * statement before, and a page shows nothing or something else.
+	 * Whether the database gets a SELECT with all of these products.
 	 *
 	 * @param list<int> $product_ids
 	 */
 	public function fit_in_a_statement( array $product_ids ): bool {
-		return count( $product_ids ) <= self::SHORT_LIST || ( $this->takes_long_ones ??= self::takes_long_ones() );
+		return $this->is_taken( implode( ',', $product_ids ), self::SHORT - self::AROUND_LIST );
+	}
+
+	/**
+	 * Whether the database gets this SELECT. Where it doesn't, WordPress gives the rows of the statement before, and a page
+	 * shows nothing or something else.
+	 */
+	public function is_taken( string $sql, int $short = self::SHORT ): bool {
+		return strlen( $sql ) <= $short || ( $this->takes_long_ones ??= self::takes_long_ones() );
 	}
 
 	private static function takes_long_ones(): bool {

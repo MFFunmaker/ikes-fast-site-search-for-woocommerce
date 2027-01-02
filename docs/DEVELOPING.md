@@ -87,10 +87,12 @@ WordPress in the shop, so also here. A request for variations, or for an exact S
 are not in the index themselves. WooCommerce answers it with hidden products too, whether this plugin is there or not.
 
 **Hosts that throw long statements away.** WP Engine does that with every SELECT that has more than 16,384 bytes, and WordPress
-then gives the rows of the statement before. The list of up to 1,000 products always fits. When a search finds more, this plugin
-tries once per page whether the host takes long statements. If it doesn't, there is no list. The index still answers the page and
-the Store API, also with a filter, but a filter can then bring products with only some of the words. The widgets and the older
-blocks count in WooCommerce's own way, which finds nothing after a typo. WooCommerce's newer blocks, and its older one for
+then gives the rows of the statement before. So this plugin looks how long a statement gets with its list. Up to 14,000 bytes it
+is short enough everywhere, which is enough for about 2,000 products. For a longer one it tries once per page whether the host
+takes it. If it doesn't, the list stays out. The index still answers the page and the Store API, also with a filter, but on the
+page, and in the Store API with another order than the best first, a filter can then bring products with only some of the words.
+The widgets and the older blocks count in WordPress's own way, which only finds products that have all words in their texts, and
+nothing after a typo. WooCommerce's newer blocks, and its older one for
 attributes, write all products that were found into statements of their own. So on such a host they can't count more than about
 2,500 products, with this plugin or without it.
 
