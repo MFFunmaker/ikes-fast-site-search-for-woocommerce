@@ -292,12 +292,56 @@ it( 'does not give away by the place of a product that it has a code which nobod
 	'of a product that only members may read' => fn () => with_filter( 'ikes_fast_site_search_members_only', fn ( array $members_only, array $post_ids ) => $post_ids, fn () => a_product( 'A polisher for many kinds of stone, such as zircon', array( 'sku' => 'zircon' ) ) ),
 ) );
 
+// WordPress only looks at names and texts, and finds these products by their names.
+it( 'does not give away a code where WordPress answers', function ( string $code, string $name, Closure $search ) {
+	$product = with_filter( 'ikes_fast_site_search_members_only', fn ( array $members_only, array $post_ids ) => $post_ids, fn () => a_product( "A polisher for many kinds of stone, such as $name", array( 'sku' => $code, 'date_created' => '2019-01-01 00:00:00' ) ) );
+	$newest  = a_product( $name );
+
+	expect( $search( fn () => products( $code ) ) )->toBe( array( $newest, $product ) );
+} )->with( array(
+	'because of quotation marks'    => array( '12" x 24"', '12" x 24"', fn ( Closure $work ) => $work() ),
+	'because of a minus'            => array( 'zircon -900', 'zircon', fn ( Closure $work ) => $work() ),
+	'because another plugin says so' => array( 'zircon', 'zircon', fn ( Closure $work ) => with_filter( 'ikes_fast_site_search_answers', '__return_false', $work ) ),
+) );
+
 it( 'does not put a product first because of its code where codes are not searched', function () {
 	$polisher = a_product( 'Polisher', array( 'sku' => 'zircon', 'description' => 'Works on zircon.' ) );
 	$ring     = a_product( 'Zircon', array( 'date_created' => '2019-01-01 00:00:00' ) );
 	expect( products( 'zircon' ) )->toBe( array( $polisher, $ring ) );
 
 	with_filter( 'ikes_fast_site_search_weights', fn ( array $weights ) => array( 'meta:_sku' => 0 ) + $weights, fn () => expect( products( 'zircon' ) )->toBe( array( $ring, $polisher ) ) );
+} );
+
+it( 'goes by what each kind of code is worth when it puts a product first', function ( array $weights, Closure $make, bool $is_first ) {
+	$machine = $make();
+	$other   = a_product( 'Zircon', array( 'date_created' => '2021-01-01' ) );
+
+	with_filter( 'ikes_fast_site_search_weights', fn () => $weights + array( 'title' => 5 ), fn () => expect( products( 'zircon' ) )->toBe( $is_first ? array( $machine, $other ) : array( $other, $machine ) ) );
+} )->with( array(
+	'all custom fields'              => array( array( 'meta:*' => 1 ), fn () => a_product( 'Polisher', array( 'sku' => 'zircon' ) ), true ),
+	'everything'                     => array( array( '*' => 1 ), fn () => a_product( 'Polisher', array( 'sku' => 'zircon' ) ), true ),
+	'everything, for a variation'    => array( array( '*' => 1 ), fn () => a_variable_product( 'Polisher', array( 'Red' => array( 'sku' => 'zircon' ) ) )[0], true ),
+	'only the codes of variations'   => array( array( 'product_variation_codes' => 1 ), fn () => a_variable_product( 'Polisher', array( 'Red' => array( 'sku' => 'zircon-red' ) ), array( 'sku' => 'zircon' ) )[0], false ),
+	'only the codes of whole products' => array( array( 'meta:_sku' => 1 ), fn () => a_variable_product( 'Polisher', array( 'Red' => array( 'sku' => 'zircon' ) ), array( 'sku' => 'zircon-10' ) )[0], false ),
+) );
+
+// Such as one that looks for posts to go with every search.
+it( 'lets another plugin search while it looks for a code', function () {
+	$lamp    = a_product( 'Brass lamp' );
+	$machine = a_product( 'Polisher', array( 'sku' => 'zircon' ) );
+	$found   = array();
+	$search  = function () use ( &$search, &$found ) {
+		remove_action( 'pre_get_posts', $search );
+		$found[] = products( 'brass' );
+		add_action( 'pre_get_posts', $search );
+	};
+
+	add_action( 'pre_get_posts', $search );
+	expect( products( 'zircon' ) )->toBe( array( $machine ) );
+	remove_action( 'pre_get_posts', $search );
+
+	expect( count( $found ) )->toBeGreaterThan( 1 );
+	expect( array_unique( $found, SORT_REGULAR ) )->toBe( array( array( $lamp ) ) );
 } );
 
 // A shop can hide what is sold out. Then the others are shown as if there were no such code.
@@ -357,6 +401,17 @@ function same_code( int $product_id, string $key, string $code ): void {
 function a_part_for( string $code, string $name = 'Filter' ): int {
 	return a_product( "$name for $code", array( 'sku' => "$code-1", 'description' => "Fits the $code. Nothing else fits the $code." ) );
 }
+
+it( 'shows a book first when its ISBN is typed with other dashes', function ( string $isbn, string $typed ) {
+	$book     = a_product( 'Book', array( 'global_unique_id' => $isbn ) );
+	$workbook = a_part_for( $typed, 'Workbook' );
+
+	expect( products( $typed ) )->toBe( array( $book, $workbook ) );
+} )->with( array(
+	'typed with all of them'       => array( '0306406152', '0-306-40615-2' ),
+	'typed with one'               => array( '9780306406157', '978-0306406157' ),
+	'typed with one, kept with all' => array( '978-0-306-40615-7', '978-0306406157' ),
+) );
 
 it( 'shows the product with exactly this code first when another one has it that nobody finds', function ( Closure $make, string $key, string $code ) {
 	$other    = $make();

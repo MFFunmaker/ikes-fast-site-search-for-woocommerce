@@ -10,8 +10,8 @@ use WP_Query;
 final class FoundProducts {
 
 	/**
-	 * Marks the search of found_by_code(). It asks for no order, but another plugin can set one for every search. Without the
-	 * mark, code_first() would then search again and again.
+	 * Marks the search of found_in(), with the field where it looks. It asks for no order, but another plugin can set one for
+	 * every search. Without the mark, code_first() would then search again and again.
 	 */
 	private const string BY_CODE = 'ikes_fast_site_search_for_woocommerce_by_code';
 
@@ -23,9 +23,6 @@ final class FoundProducts {
 
 	/** A list of so many products fits into a statement everywhere. Some hosts throw away a SELECT with more than 16,384 bytes. */
 	private const int SHORT_LIST = 1000;
-
-	/** Where the index has codes and barcodes: those of products, those of their variations, and the barcodes of both. */
-	private const array CODES = array( 'meta:_sku', 'product_variation_codes', 'product_barcodes' );
 
 	/** @var array<string, list<int>|null> By search, because several filters of a page ask for the same. */
 	private array $found = array();
@@ -111,12 +108,12 @@ final class FoundProducts {
 			return $order;
 		}
 
-		$products = self::found_by_code( $code, self::with_code( 'sku', array( $code ) ) );
+		$products = self::found_by_code( $code, 'meta:_sku', 'product_variation_codes', self::with_code( 'sku', array( $code ) ) );
 
 		// All barcodes have at least eight digits, maybe with dashes, and some end with an X. Older versions of WooCommerce
 		// read a whole table to find one, so nothing else is looked up.
 		if ( ! $products && preg_match( '/^[\d-]{8,}X?$/i', $code ) ) {
-			$products = self::found_by_code( $code, self::with_code( 'global_unique_id', self::barcodes( $code ) ) );
+			$products = self::found_by_code( $code, 'product_barcodes', 'product_barcodes', self::with_code( 'global_unique_id', self::barcodes( $code ) ) );
 		}
 
 		return $products ? "{$GLOBALS['wpdb']->posts}.ID IN (" . implode( ',', $products ) . ") DESC, $order" : $order;
@@ -125,14 +122,15 @@ final class FoundProducts {
 	/**
 	 * @param non-empty-list<string> $codes
 	 *
-	 * @return list<int> The products with one of these codes, or with a variation that has it. They can be several: a draft
-	 *     can have the code of another product, and in a shop with several languages each has its own product.
+	 * @return list<object{id: string, type: string}> The products with one of these codes, or with a variation that has it, and
+	 *     which of both it is. They can be several: a draft can have the code of another product, and in a shop with several
+	 *     languages each has its own product.
 	 */
 	private static function with_code( string $column, array $codes ): array {
 		global $wpdb;
 
 		// A variation is shown by its product, if it is turned on and for sale. ProductTexts::variations() has the same rule.
-		$sql = "SELECT DISTINCT IF( p.post_type = 'product', p.ID, p.post_parent ) FROM %i l JOIN %i p ON p.ID = l.product_id
+		$sql = "SELECT DISTINCT IF( p.post_type = 'product', p.ID, p.post_parent ) AS id, p.post_type AS type FROM %i l JOIN %i p ON p.ID = l.product_id
 			WHERE l.%i IN (" . implode( ',', array_fill( 0, count( $codes ), '%s' ) ) . ") AND p.post_status <> 'trash' AND (
 				p.post_type = 'product' OR (
 					p.post_type = 'product_variation' AND p.post_status = 'publish'
@@ -141,21 +139,22 @@ final class FoundProducts {
 			) LIMIT 100";
 
 		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery, PluginCheck.Security.DirectDB.UnescapedDBParameter -- It is prepared here, and a search asks only once.
-		return array_map( intval( ... ), $wpdb->get_col( $wpdb->prepare( $sql, array( $wpdb->wc_product_meta_lookup, $wpdb->posts, $column, ...$codes, $wpdb->postmeta ) ) ) );
+		return $wpdb->get_results( $wpdb->prepare( $sql, array( $wpdb->wc_product_meta_lookup, $wpdb->posts, $column, ...$codes, $wpdb->postmeta ) ) );
 	}
 
 	/**
 	 * @return non-empty-list<string> What a shop can have written for this barcode. Many people type an ISBN without its dashes,
-	 *     and where those are depends on the country and the publisher.
+	 *     or a shop has it without them, and where they are depends on the country and the publisher.
 	 */
 	private static function barcodes( string $typed ): array {
 		$written = array( $typed );
+		$isbn    = str_replace( '-', '', $typed );
 
-		if ( preg_match( '/^(97[89])?\d{9}[\dX]$/i', $typed ) ) {
-			$prefix    = strlen( $typed ) === 13 ? substr( $typed, 0, 3 ) . '-' : '';
-			$number    = substr( $typed, -10, 9 );
-			$check     = substr( $typed, -1 );
-			$written[] = $prefix . $number . $check;
+		if ( preg_match( '/^(97[89])?\d{9}[\dX]$/i', $isbn ) ) {
+			$prefix = strlen( $isbn ) === 13 ? substr( $isbn, 0, 3 ) . '-' : '';
+			$number = substr( $isbn, -10, 9 );
+			$check  = substr( $isbn, -1 );
+			array_push( $written, $isbn, $prefix . $number . $check );
 
 			foreach ( range( 1, 5 ) as $country ) {
 				foreach ( range( 2, 8 - $country ) as $publisher ) {
@@ -171,29 +170,61 @@ final class FoundProducts {
 	 * Those of these products that visitors find by this code. Where they don't, nothing may change for the others either. That
 	 * would give away that there is such a code.
 	 *
-	 * @param list<int> $products
+	 * @param string                                 $of_products   The field of the index with the codes of products themselves.
+	 * @param string                                 $of_variations The one with those of their variations.
+	 * @param list<object{id: string, type: string}> $products      See with_code().
 	 *
 	 * @return list<int>
 	 */
-	private static function found_by_code( string $code, array $products ): array {
-		if ( ! $products ) {
-			return array();
+	private static function found_by_code( string $code, string $of_products, string $of_variations, array $products ): array {
+		$by_field = array();
+
+		foreach ( $products as $product ) {
+			$by_field[ $product->type === 'product' ? $of_products : $of_variations ][] = (int) $product->id;
 		}
 
-		$search = array(
-			self::BY_CODE => true,
-			'post__in'    => $products,
+		$found = array();
+
+		foreach ( $by_field as $field => $product_ids ) {
+			array_push( $found, ...self::found_in( $field, $code, $product_ids ) );
+		}
+
+		return array_values( array_unique( $found ) );
+	}
+
+	/**
+	 * Looks only in this field. The name or the description of a product can have the same word, an owner can turn off one kind
+	 * of code, and for a product that only members may read the index has none.
+	 *
+	 * @param non-empty-list<int> $product_ids
+	 *
+	 * @return list<int> None when WordPress would have to answer. It knows nothing of codes.
+	 */
+	private static function found_in( string $field, string $code, array $product_ids ): array {
+		$search     = array(
+			self::BY_CODE => $field,
+			'post__in'    => $product_ids,
 			'orderby'     => self::ANY_ORDER,
 		);
-		// Its name or its description can have the same word. For a product that only members may read, the index has no codes.
-		$only_codes = static fn ( mixed $weights ): array => array_intersect_key( (array) $weights, array_flip( self::CODES ) );
+		$only_there = static function ( mixed $weights, WP_Query $query ) use ( $field ): mixed {
+			// Another plugin may search for something else while this one runs.
+			if ( $query->get( self::BY_CODE ) !== $field ) {
+				return $weights;
+			}
 
-		add_filter( 'ikes_fast_site_search_weights', $only_codes, PHP_INT_MAX );
+			// As Fast Site Search reads them: a field can also be one of "meta:*" or of all.
+			$weights = (array) $weights;
+			$group   = strstr( $field, ':', true );
+
+			return array( $field => $weights[ $field ] ?? ( $group === false ? null : $weights[ "$group:*" ] ?? null ) ?? $weights['*'] ?? 0 );
+		};
+
+		add_filter( 'ikes_fast_site_search_weights', $only_there, PHP_INT_MAX, 2 );
 
 		try {
-			return array_map( intval( ... ), ( new WP_Query() )->query( $search + self::search( $code, false ) ) );
+			return self::ask_index( $search + self::search( $code, false ) ) ?? array();
 		} finally {
-			remove_filter( 'ikes_fast_site_search_weights', $only_codes, PHP_INT_MAX );
+			remove_filter( 'ikes_fast_site_search_weights', $only_there, PHP_INT_MAX );
 		}
 	}
 
