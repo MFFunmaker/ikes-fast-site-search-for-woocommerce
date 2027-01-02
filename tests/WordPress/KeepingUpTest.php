@@ -235,6 +235,39 @@ it( 'reads a product with very many attributes where the host throws long statem
 	expect( $thrown_away )->toBe( array() )->and( $fields[ $lamp ]['product_attributes'] )->toBe( 'Crimson' );
 } );
 
+// Customers see what they choose variations by. But these have no price, so there is nothing to choose.
+it( 'follows an attribute for variations that nobody can buy', function () {
+	$shirt = a_product( 'Shirt', array(), array( 'Fabric' => array( 'Velour' ) ) );
+	$data  = get_post_meta( $shirt, '_product_attributes', true );
+	$with  = fn ( array $more ) => array_map( fn ( array $attribute ) => $more + $attribute, $data );
+	update_post_meta( $shirt, '_product_attributes', $with( array( 'is_variation' => 1 ) ) );
+	shop_request_ends();
+	expect( products( 'velour' ) )->toBe( array( $shirt ) );
+
+	expect( read_again( fn () => update_post_meta( $shirt, '_product_attributes', $with( array( 'is_variation' => 1, 'is_visible' => 0 ) ) ) ) )->toBe( array( $shirt ) );
+	shop_request_ends();
+	expect( products( 'velour' ) )->toBe( array() );
+} );
+
+// One program can work on all sites of a network, and each has attributes of its own.
+it( 'does not take an attribute for another one that got its name on another site', function () {
+	$here = get_current_blog_id();
+	wc_create_attribute( array( 'name' => 'Shade', 'slug' => 'shade' ) );
+	new_shop_request();
+	$color = attributes( array( 'pa_color' => array( 'Crimson' ) ) )[0];
+	$shade = attributes( array( 'pa_shade' => array( 'Velvet' ) ) )[0];
+	$shade->set_visible( false );
+	$lamp    = a_product( 'Lamp', array(), array( $color, $shade ) );
+	$swapped = array_map( fn ( array $attribute ) => array( 'is_visible' => 1 - $attribute['is_visible'] ) + $attribute, get_post_meta( $lamp, '_product_attributes', true ) );
+	shop_request_ends();
+
+	$GLOBALS['blog_id'] = $here + 1;
+	do_action( 'woocommerce_attribute_updated', 1, array( 'attribute_name' => 'shade' ), 'color' );
+	$GLOBALS['blog_id'] = $here;
+
+	expect( read_again( fn () => update_post_meta( $lamp, '_product_attributes', $swapped ) ) )->toBe( array( $lamp ) );
+} );
+
 // WooCommerce 10.3 gives the IDs of the first site for all sites of a network that one program works on.
 it( 'notices a hidden product where WooCommerce has the IDs of another site', function () {
 	$lamp      = a_product( 'Lamp' );

@@ -52,8 +52,11 @@ final readonly class ShownAttributes {
 	 * @param array<string, string> $renamed What taxonomies are called from now on, by their old names. Their terms are the same.
 	 */
 	public function says_the_same_as( self $newer, array $renamed = array() ): bool {
-		$taxonomies = array_map( fn ( string $taxonomy ) => $renamed[ $taxonomy ] ?? $taxonomy, $this->taxonomies );
+		$before = array_map( fn ( string $taxonomy ) => $renamed[ $taxonomy ] ?? $taxonomy, $this->taxonomies );
+		$after  = $newer->taxonomies;
+		sort( $before );
+		sort( $after );
 
-		return $this->texts === $newer->texts && ! array_diff( $taxonomies, $newer->taxonomies ) && ! array_diff( $newer->taxonomies, $taxonomies );
+		return $this->texts === $newer->texts && $before === $after;
 	}
 }

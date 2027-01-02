@@ -71,4 +71,6 @@ it( 'knows an attribute of the shop by its new name', function () {
 
 	expect( $before->says_the_same_as( $after, array( 'pa_color' => 'pa_colour' ) ) )->toBeTrue();
 	expect( $before->says_the_same_as( $after, array( 'pa_color' => 'pa_shade' ) ) )->toBeFalse();
+	// One of two is gone, whatever it was called.
+	expect( $before->says_the_same_as( ShownAttributes::of( array( kept_attribute( 'pa_size' ) ), false ), array( 'pa_color' => 'pa_size' ) ) )->toBeFalse();
 } );
