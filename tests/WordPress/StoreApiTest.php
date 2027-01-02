@@ -306,6 +306,27 @@ it( 'answers each of several requests for itself, and leaves other searches alon
 	}
 } );
 
+// For a search by WordPress another plugin may have to look up thousands of posts that nobody should find.
+it( 'does not have other plugins prepare a search by WordPress that never runs', function ( string $route ) {
+	rooms();
+	$prepared = array();
+	$prepare  = function ( array $clauses, WP_Query $query ) use ( &$prepared ): array {
+		if ( $query->get( 's' ) !== '' && str_contains( $clauses['where'], ' LIKE ' ) ) {
+			$prepared[] = $query->get( 's' );
+		}
+
+		return $clauses;
+	};
+	$prepared_for = function ( string $words ) use ( &$prepared, $prepare, $route ): array {
+		$prepared = array();
+		with_filter( 'posts_clauses_request', $prepare, fn () => ask( $route, array( 'search' => $words, 'calculate_price_range' => true ) ), PHP_INT_MAX );
+
+		return $prepared;
+	};
+
+	expect( $prepared_for( 'walnut chair' ) )->toBe( array() )->and( $prepared_for( '"walnut chair"' ) )->toBe( array( '"walnut chair"' ) );
+} )->with( array( 'products' => '/wc/store/v1/products', 'numbers' => '/wc/store/v1/products/collection-data' ) );
+
 it( 'answers a request also when another one is asked within it', function () {
 	$ids    = rooms();
 	$others = array();

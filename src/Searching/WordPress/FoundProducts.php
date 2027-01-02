@@ -333,7 +333,15 @@ final class FoundProducts {
 
 			$is_answered = (bool) $answers;
 
-			return $is_answered && $finds;
+			if ( $is_answered && $finds ) {
+				return true;
+			}
+
+			// It doesn't run then. But another plugin would still look up all posts that a search by WordPress has to leave out.
+			$query->set( 's', '' );
+			$query->is_search = false;
+
+			return false;
 		};
 		// Then WordPress would search itself, which takes long and is of no use here.
 		$stop = static function ( mixed $posts, WP_Query $asked ) use ( $query, $finds, &$is_answered ): mixed {
