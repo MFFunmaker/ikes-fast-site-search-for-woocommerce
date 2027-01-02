@@ -35,14 +35,6 @@ function save_product( int $id, array $props ): void {
 	shop_request_ends();
 }
 
-/**
- * Gives a custom field another name, as the box for custom fields in the editor can.
- */
-function rename_custom_field( int $post_id, string $name, string $new_name ): void {
-	$id = $GLOBALS['wpdb']->get_var( $GLOBALS['wpdb']->prepare( "SELECT meta_id FROM {$GLOBALS['wpdb']->postmeta} WHERE post_id = %d AND meta_key = %s", $post_id, $name ) );
-	expect( update_metadata_by_mid( 'post', (int) $id, get_post_meta( $post_id, $name, true ), $new_name ) )->toBeTrue();
-}
-
 it( 'follows a variation that WooCommerce saves', function () {
 	[ $shirt, $crimson ] = a_shirt();
 	expect( products( 'quartz' ) )->toBe( array( $shirt ) );
@@ -77,7 +69,9 @@ it( 'follows a variation that something else writes to the database', function (
 	'another barcode'           => array( fn ( int $id ) => update_post_meta( $id, '_global_unique_id', '9780201379624' ), '9780201379624', true ),
 	'another description'       => array( fn ( int $id ) => update_post_meta( $id, '_variation_description', 'Handwoven.' ), 'handwoven', true ),
 	'no code any more'          => array( fn ( int $id ) => delete_post_meta( $id, '_sku' ), 'quartz', false ),
-	'another name for its code' => array( fn ( int $id ) => rename_custom_field( $id, '_sku', 'old_code' ), 'quartz', false ),
+	// The database finds the same row by this name, and WordPress tells only the name that was asked for.
+	'another description, asked for in capitals' => array( fn ( int $id ) => update_post_meta( $id, '_VARIATION_DESCRIPTION', 'Handwoven.' ), 'handwoven', true ),
+	'no code any more, asked for in capitals'    => array( fn ( int $id ) => delete_post_meta( $id, '_SKU' ), 'quartz', false ),
 	'no price any more'         => array( fn ( int $id ) => update_post_meta( $id, '_price', '' ), 'quartz', false ),
 	'nothing as its price'      => array( fn ( int $id ) => update_post_meta( $id, '_price', null ), 'quartz', false ),
 	'it is turned off'          => array( fn ( int $id ) => wp_update_post( array( 'ID' => $id, 'post_status' => 'private' ) ), 'quartz', false ),
@@ -133,7 +127,6 @@ it( 'follows a product that something else writes to the database', function ( C
 } )->with( array(
 	'another barcode'              => array( fn ( int $id ) => update_post_meta( $id, '_global_unique_id', '9780201379624' ), '9780201379624', true ),
 	'no barcode any more'          => array( fn ( int $id ) => delete_post_meta( $id, '_global_unique_id' ), '4006381333931', false ),
-	'another name for its barcode' => array( fn ( int $id ) => rename_custom_field( $id, '_global_unique_id', 'old_barcode' ), '4006381333931', false ),
 	'another attribute'            => array( fn ( int $id ) => update_post_meta( $id, '_product_attributes', array( 'finish' => array( 'name' => 'Finish', 'value' => 'Matte', 'is_visible' => 1, 'is_variation' => 0, 'is_taxonomy' => 0 ) ) ), 'matte', true ),
 	'its attributes are hidden'    => array( fn ( int $id ) => update_post_meta( $id, '_product_attributes', array_map( fn ( array $attribute ) => array( 'is_visible' => 0 ) + $attribute, get_post_meta( $id, '_product_attributes', true ) ) ), 'brass', false ),
 	'no attributes any more'       => array( fn ( int $id ) => delete_post_meta( $id, '_product_attributes' ), 'crimson', false ),
@@ -142,14 +135,6 @@ it( 'follows a product that something else writes to the database', function ( C
 	'the attribute is deleted'     => array( fn () => wc_delete_attribute( wc_attribute_taxonomy_id_by_name( 'color' ) ), 'crimson', false ),
 	'it is hidden'                 => array( fn ( int $id ) => wp_set_object_terms( $id, array( 'exclude-from-search', 'exclude-from-catalog' ), 'product_visibility' ), 'lamp', false ),
 ) );
-
-it( 'lets another plugin keep a custom field from getting another name', function () {
-	[ , $crimson ] = a_shirt();
-	$id            = (int) $GLOBALS['wpdb']->get_var( $GLOBALS['wpdb']->prepare( "SELECT meta_id FROM {$GLOBALS['wpdb']->postmeta} WHERE post_id = %d AND meta_key = '_sku'", $crimson ) );
-
-	with_filter( 'update_post_metadata_by_mid', '__return_false', fn () => expect( update_metadata_by_mid( 'post', $id, 'quartz', 'old_code' ) )->toBeFalse(), 1 );
-	expect( get_post_meta( $crimson, '_sku', true ) )->toBe( 'quartz' );
-} );
 
 it( 'follows a custom field that is deleted from all products at once', function ( string $key, string $words, bool $is_in_lamp ) {
 	[ $shirt ] = a_shirt();
@@ -165,12 +150,33 @@ it( 'follows a custom field that is deleted from all products at once', function
 	expect( products( $words ) )->toBe( array() )->and( products( 'mug' ) )->toBe( array( $mug ) );
 } )->with( array(
 	'codes'                      => array( '_sku', 'quartz', false ),
+	'codes, in capitals'         => array( '_SKU', 'quartz', false ),
 	'barcodes of variations'     => array( '_global_unique_id', '4006381333931', true ),
 	'barcodes of products'       => array( '_global_unique_id', '9780201379624', true ),
 	'descriptions of variations' => array( '_variation_description', 'embroidered', false ),
 	'prices'                     => array( '_price', 'quartz', false ),
 	'attributes'                 => array( '_product_attributes', 'brass', true ),
 ) );
+
+it( 'reads only those products again that lose a custom field', function () {
+	$shirts = array_map( fn ( string $price ) => a_variable_product( 'Shirt', array( 'Crimson' => array( 'regular_price' => $price, 'description' => "For $price." ), 'Teal' => array( 'regular_price' => '7' ) ) )[0], array( '98', '99', '100' ) );
+
+	expect( read_again( fn () => delete_metadata( 'post', 0, '_price', '99', true ) ) )->toBe( array( $shirts[1] ) );
+	// WordPress takes no notice of the product then, and tells it nevertheless.
+	expect( read_again( fn () => delete_metadata( 'post', $shirts[0], '_variation_description', '', true ) ) )->toEqualCanonicalizing( $shirts );
+	shop_request_ends();
+	expect( products( '100' ) )->toBe( array() );
+} );
+
+it( 'follows a custom field that is deleted from very many products where the host throws long statements away', function () {
+	[ $shirt, $crimson ] = a_shirt();
+	$GLOBALS['wpdb']->query( $GLOBALS['wpdb']->prepare( "INSERT INTO {$GLOBALS['wpdb']->postmeta} ( post_id, meta_key, meta_value ) SELECT 1000000 + meta_id, '_variation_description', 'Handwoven.' FROM {$GLOBALS['wpdb']->postmeta}, ( SELECT 1 UNION SELECT " . implode( ' UNION SELECT ', range( 2, 200 ) ) . ' ) numbers WHERE post_id = %d', $crimson ) );
+	expect( (int) $GLOBALS['wpdb']->get_var( "SELECT COUNT(*) FROM {$GLOBALS['wpdb']->postmeta} WHERE meta_key = '_variation_description'" ) )->toBeGreaterThan( 2500 );
+
+	expect( read_again( fn () => do_action( 'delete_post_meta', $GLOBALS['wpdb']->get_col( "SELECT meta_id FROM {$GLOBALS['wpdb']->postmeta} WHERE meta_key = '_variation_description'" ), 0, '_variation_description', '' ) ) )->toBe( array( $shirt ) );
+	[ $asked, $thrown_away ] = without_long_selects( fn () => read_again( fn () => do_action( 'delete_post_meta', range( 1, 50000 ), 0, '_sku', '' ) ) );
+	expect( $thrown_away )->toBe( array() )->and( $asked )->toBeArray();
+} );
 
 // WooCommerce 10.3 gives the IDs of the first site for all sites of a network that one program works on.
 it( 'notices a hidden product where WooCommerce has the IDs of another site', function () {

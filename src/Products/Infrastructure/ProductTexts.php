@@ -26,8 +26,8 @@ final readonly class ProductTexts {
 	/** So many characters of each. */
 	private const int REVIEW_LENGTH = 1000;
 
-	/** So many reviews are asked for in one statement. Some hosts throw it away when it has more than 16,384 bytes. */
-	private const int REVIEWS_AT_ONCE = 1000;
+	/** So many IDs fit into one statement. Some hosts throw it away when it has more than 16,384 bytes. */
+	private const int IDS_AT_ONCE = 1000;
 
 	/**
 	 * Whether this is an attribute of the shop without pages of its own. The others are public taxonomies, and Fast Site
@@ -38,21 +38,28 @@ final readonly class ProductTexts {
 	}
 
 	/**
-	 * @param bool $is_of_products Whether it also matters when products have it themselves, and not only their variations.
+	 * @param list<int> $meta_ids       Custom fields with one of the names that the index has.
+	 * @param bool      $is_of_products Whether it also matters when products have them themselves, and not only their variations.
 	 *
-	 * @return list<int> The products for which the index has this custom field.
+	 * @return list<int> The products whose texts they are.
 	 */
-	public static function with_custom_field( string $key, bool $is_of_products ): array {
+	public static function with_custom_fields( array $meta_ids, bool $is_of_products ): array {
 		global $wpdb;
 
-		$products = self::rows(
-			"SELECT DISTINCT IF( p.post_type = 'product', p.ID, p.post_parent ) AS id FROM %i m JOIN %i p ON p.ID = m.post_id
-			WHERE m.meta_key = %s AND m.meta_value <> ''
-			AND ( ( p.post_type = 'product_variation' AND p.post_status = 'publish' ) OR ( p.post_type = 'product' AND %d ) )",
-			array( $wpdb->postmeta, $wpdb->posts, $key, (int) $is_of_products )
-		);
+		$products = array();
 
-		return array_map( intval( ... ), array_column( $products, 'id' ) );
+		foreach ( array_chunk( $meta_ids, self::IDS_AT_ONCE ) as $some ) {
+			$rows = self::rows(
+				"SELECT DISTINCT IF( p.post_type = 'product', p.ID, p.post_parent ) AS id FROM %i m JOIN %i p ON p.ID = m.post_id
+				WHERE m.meta_id IN (" . self::marks( $some, '%d' ) . ") AND m.meta_value <> ''
+				AND ( ( p.post_type = 'product_variation' AND p.post_status = 'publish' ) OR ( p.post_type = 'product' AND %d ) )",
+				array( $wpdb->postmeta, $wpdb->posts, ...$some, (int) $is_of_products )
+			);
+
+			$products += array_column( $rows, 'id', 'id' );
+		}
+
+		return array_map( intval( ... ), array_values( $products ) );
 	}
 
 	/**
@@ -238,7 +245,7 @@ final readonly class ProductTexts {
 
 		$ids = explode( ',', implode( ',', array_column( $newest, 'ids' ) ) );
 
-		foreach ( array_chunk( $ids, self::REVIEWS_AT_ONCE ) as $some ) {
+		foreach ( array_chunk( $ids, self::IDS_AT_ONCE ) as $some ) {
 			foreach ( self::rows( 'SELECT comment_post_ID AS id, LEFT( comment_content, %d ) AS text FROM %i WHERE comment_ID IN (' . self::marks( $some, '%d' ) . ')', array( self::REVIEW_LENGTH, $wpdb->comments, ...$some ) ) as $row ) {
 				yield array( $row->id, 'product_reviews', $row->text );
 			}

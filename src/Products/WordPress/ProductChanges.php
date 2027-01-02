@@ -45,10 +45,12 @@ final class ProductChanges {
 	}
 
 	/**
-	 * A custom field is deleted from all posts at once.
+	 * Custom fields are about to be deleted, maybe those of all posts at once.
+	 *
+	 * @param list<int> $meta_ids
 	 */
-	public function custom_field_goes( string $key ): void {
-		$this->read_again( ProductTexts::with_custom_field( $key, in_array( $key, self::OF_PRODUCTS, true ) ) );
+	public function custom_fields_go( string $key, array $meta_ids ): void {
+		$this->read_again( ProductTexts::with_custom_fields( $meta_ids, in_array( $key, self::OF_PRODUCTS, true ) ) );
 	}
 
 	/**
@@ -121,7 +123,9 @@ final class ProductChanges {
 	 * @param int|list<int> $product_ids
 	 */
 	private function read_again( int|array $product_ids ): void {
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Fast Site Search documents it.
-		do_action( 'ikes_fast_site_search_reindex', $product_ids );
+		if ( $product_ids ) {
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Fast Site Search documents it.
+			do_action( 'ikes_fast_site_search_reindex', $product_ids );
+		}
 	}
 }

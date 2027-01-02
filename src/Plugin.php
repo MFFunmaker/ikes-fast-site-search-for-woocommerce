@@ -139,7 +139,10 @@ final readonly class Plugin {
 
 	private function follow_changes(): void {
 		$changes      = self::once( fn () => new ProductChanges() );
-		$custom_field = static function ( mixed $post_id, mixed $key, bool $is_new, mixed $value ) use ( $changes ): void {
+		$custom_field = static function ( mixed $post_id, mixed $name, bool $is_new, mixed $value ) use ( $changes ): void {
+			// For most databases "_SKU" is the same name as "_sku", and WordPress tells the one that it was asked for.
+			$key = strtolower( (string) $name );
+
 			if ( in_array( $key, self::CUSTOM_FIELDS, true ) ) {
 				$changes()->custom_field( (int) $post_id, $key, $is_new ? '' : get_post_meta( (int) $post_id, $key, true ), $value );
 			}
@@ -149,23 +152,14 @@ final readonly class Plugin {
 		self::on( 'update_post_meta', static fn ( mixed $id, mixed $post_id, mixed $key, mixed $value ) => $custom_field( $post_id, $key, false, $value ) );
 		self::on(
 			'delete_post_meta',
-			static function ( mixed $ids, mixed $post_id, mixed $key ) use ( $changes, $custom_field ): void {
-				// delete_post_meta_by_key() deletes it from all posts at once, and tells none.
-				if ( (int) $post_id === 0 && in_array( $key, self::CUSTOM_FIELDS, true ) ) {
-					$changes()->custom_field_goes( $key );
-				} else {
-					$custom_field( $post_id, $key, false, '' );
-				}
-			}
-		);
-		self::on(
-			'update_post_metadata_by_mid',
-			static function ( mixed $check, int $id, mixed $value, mixed $new_key ) use ( $custom_field ): void {
-				// It may get another name. After that, WordPress tells only the new one.
-				$meta = is_string( $new_key ) ? get_metadata_by_mid( 'post', $id ) : false;
+			static function ( mixed $ids, mixed $post_id, mixed $name ) use ( $changes, $custom_field ): void {
+				$key = strtolower( (string) $name );
 
-				if ( $meta && $meta->meta_key !== $new_key ) {
-					$custom_field( $meta->post_id, $meta->meta_key, false, '' );
+				if ( $post_id && count( (array) $ids ) === 1 ) {
+					$custom_field( $post_id, $key, false, '' );
+				} elseif ( in_array( $key, self::CUSTOM_FIELDS, true ) ) {
+					// These can be of very many posts, and WordPress tells only one or none.
+					$changes()->custom_fields_go( $key, array_map( intval( ... ), (array) $ids ) );
 				}
 			}
 		);
