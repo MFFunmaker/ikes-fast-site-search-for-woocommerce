@@ -35,6 +35,43 @@ it( 'finds a product by a review that is a comment', function () {
 	expect( products( 'glacier' ) )->toBe( array( $lamp ) );
 } );
 
+/**
+ * Something of another plugin that does what it does as soon as PHP makes it out of a text.
+ */
+final class Something_That_Acts {
+	public static int $times = 0;
+
+	public function __wakeup(): void {
+		++self::$times;
+	}
+}
+
+it( 'makes no objects out of what an import has written as attributes', function ( string $written, array $found ) {
+	$lamp = a_product( 'Lamp', array(), array( 'Material' => array( 'Brass' ) ) );
+	$GLOBALS['wpdb']->update( $GLOBALS['wpdb']->postmeta, array( 'meta_value' => $written ), array( 'post_id' => $lamp, 'meta_key' => '_product_attributes' ) );
+	Something_That_Acts::$times = 0;
+
+	do_action( 'ikes_fast_site_search_reindex', $lamp );
+	shop_request_ends();
+
+	expect( Something_That_Acts::$times )->toBe( 0 )
+		->and( products( 'quartz' ) )->toBe( $found ? array( $lamp ) : array() )
+		->and( products( 'lamp' ) )->toBe( array( $lamp ) )
+		->and( index()->failures )->toBe( array() );
+} )->with( function () {
+	$stone = array( 'name' => 'Stone', 'value' => 'Quartz', 'is_visible' => 1, 'is_variation' => 0, 'is_taxonomy' => 0 );
+
+	return array(
+		'an object'                       => array( serialize( new Something_That_Acts() ), array() ),
+		'an object among the attributes'  => array( serialize( array( 'odd' => new Something_That_Acts(), 'stone' => $stone ) ), array( 'quartz' ) ),
+		'an object in an attribute'       => array( serialize( array( 'odd' => array( 'value' => new Something_That_Acts() ) + $stone, 'stone' => $stone ) ), array( 'quartz' ) ),
+		'an object as the name of one'    => array( serialize( array( 'odd' => array( 'name' => new Something_That_Acts() ) + $stone, 'stone' => $stone ) ), array( 'quartz' ) ),
+		'data that is cut off'            => array( substr( serialize( array( 'stone' => $stone ) ), 0, 60 ), array() ),
+		'a text'                          => array( 'Quartz', array() ),
+		'data with spaces around it'      => array( ' ' . serialize( array( 'stone' => $stone ) ) . "\n", array( 'quartz' ) ),
+	);
+} );
+
 // Before WooCommerce 11.4, an import registers the attributes that it makes as if they had pages.
 it( 'finds the values of an attribute without pages, however it is registered', function () {
 	register_taxonomy( 'pa_color', 'product' );

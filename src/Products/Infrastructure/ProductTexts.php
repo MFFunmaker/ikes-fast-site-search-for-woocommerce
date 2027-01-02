@@ -167,7 +167,9 @@ final readonly class ProductTexts {
 				continue;
 			}
 
-			$attributes        = ShownAttributes::of( maybe_unserialize( $row->text ), isset( $with_variations[ $row->id ] ) );
+			// Attributes are lists of texts and numbers. An object among them would run code of its class.
+			$data              = @unserialize( trim( $row->text ), array( 'allowed_classes' => false ) ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize -- WooCommerce writes it so, and data that is broken says nothing.
+			$attributes        = ShownAttributes::of( $data, isset( $with_variations[ $row->id ] ) );
 			$shown[ $row->id ] = $attributes->taxonomies;
 
 			foreach ( $attributes->texts as $text ) {
