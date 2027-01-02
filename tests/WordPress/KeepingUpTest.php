@@ -387,6 +387,38 @@ it( 'keeps the texts of a product when the database fails for a moment', functio
 	expect( products( 'quartz' ) )->toBe( array( $shirt ) )->and( index()->failures )->toBe( array() );
 } )->with( array( '/post_parent IN/', '/_product_attributes/', '/GROUP_CONCAT/', '/exclude-from-search/' ) );
 
+// As on WP Engine. WordPress then gives the rows of the statement before, and no error.
+it( 'reads the reviews of many products where the host throws long statements away', function ( string $remark ) {
+	global $wpdb;
+
+	foreach ( range( 1, 50 ) as $number ) {
+		$wpdb->insert( $wpdb->posts, array( 'post_type' => 'product', 'post_title' => "Lamp $number", 'comment_status' => 'open' ) );
+		$lamps[] = $wpdb->insert_id;
+	}
+
+	$numbers = implode( ' UNION SELECT ', range( 1, 50 ) );
+	$wpdb->query( "INSERT INTO $wpdb->comments ( comment_ID, comment_post_ID, comment_type, comment_content ) SELECT 1000000 + 50 * ID + n, ID, 'review', CONCAT( 'wonder', n ) FROM $wpdb->posts JOIN ( SELECT 1 AS n UNION SELECT $numbers ) numbers WHERE post_type = 'product'" );
+
+	[ $fields, $thrown_away ] = without_long_selects( fn () => apply_filters( 'ikes_fast_site_search_batch_fields', array(), $lamps ), $remark );
+
+	expect( $thrown_away )->toBe( array() );
+
+	foreach ( $lamps as $lamp ) {
+		expect( substr_count( $fields[ $lamp ]['product_reviews'], 'wonder' ) )->toBe( 50 );
+	}
+} )->with( array( 'nothing is left' => '', 'a remark is left' => '/* From [example.test] */' ) );
+
+it( 'keeps the texts of a product when the host throws a statement away', function ( string $statement, string $left ) {
+	[ $shirt ] = a_shirt();
+	do_action( 'ikes_fast_site_search_reindex', $shirt );
+	with_filter( 'query', fn ( string $sql ) => preg_match( $statement, $sql ) ? $left : $sql, fn () => shop_request_ends() );
+	expect( products( 'quartz' ) )->toBe( array( $shirt ) )->and( index()->failures )->not->toBe( array() );
+
+	hourly_check();
+	expect( products( 'quartz' ) )->toBe( array( $shirt ) )->and( index()->failures )->toBe( array() );
+} )->with( array( '/post_parent IN/', '/_product_attributes/', '/GROUP_CONCAT/', '/exclude-from-search/' ) )
+	->with( array( 'nothing is left' => '', 'a remark is left' => '/* From [example.test] */' ) );
+
 it( 'goes on when noting a change fails', function () {
 	$lamp  = a_product( 'Lamp' );
 	$break = fn () => throw new RuntimeException( 'Broken' );

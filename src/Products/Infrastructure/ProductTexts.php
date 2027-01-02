@@ -26,6 +26,9 @@ final readonly class ProductTexts {
 	/** So many characters of each. */
 	private const int REVIEW_LENGTH = 1000;
 
+	/** So many reviews are asked for in one statement. Some hosts throw it away when it has more than 16,384 bytes. */
+	private const int REVIEWS_AT_ONCE = 1000;
+
 	/**
 	 * Whether this is an attribute of the shop without pages of its own. The others are public taxonomies, and Fast Site
 	 * Search reads those itself.
@@ -215,8 +218,10 @@ final readonly class ProductTexts {
 
 		$ids = explode( ',', implode( ',', array_column( $newest, 'ids' ) ) );
 
-		foreach ( self::rows( 'SELECT comment_post_ID AS id, LEFT( comment_content, %d ) AS text FROM %i WHERE comment_ID IN (' . self::marks( $ids, '%d' ) . ')', array( self::REVIEW_LENGTH, $wpdb->comments, ...$ids ) ) as $row ) {
-			yield array( $row->id, 'product_reviews', $row->text );
+		foreach ( array_chunk( $ids, self::REVIEWS_AT_ONCE ) as $some ) {
+			foreach ( self::rows( 'SELECT comment_post_ID AS id, LEFT( comment_content, %d ) AS text FROM %i WHERE comment_ID IN (' . self::marks( $some, '%d' ) . ')', array( self::REVIEW_LENGTH, $wpdb->comments, ...$some ) ) as $row ) {
+				yield array( $row->id, 'product_reviews', $row->text );
+			}
 		}
 	}
 
@@ -232,8 +237,17 @@ final readonly class ProductTexts {
 	private static function rows( string $sql, array $values ): array {
 		global $wpdb;
 
+		// When the host or another plugin throws the statement away, WordPress gives the rows of the one before. This is no row.
+		$none              = array( null );
+		$wpdb->last_result = $none;
+
 		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery, PluginCheck.Security.DirectDB.UnescapedDBParameter -- It is prepared here, and the index keeps what is read.
 		$rows = $wpdb->get_results( $wpdb->prepare( $sql, $values ) );
+
+		// A remark that somebody has added may be left of it. MariaDB finds nothing for that.
+		if ( $rows === $none || ( ! $rows && preg_match( '~^(?:\s|/\*.*?\*/)+$~s', (string) $wpdb->last_query ) ) ) {
+			throw new RuntimeException( "Ike's Fast Site Search for WooCommerce: another plugin or the host has kept a statement from the database" );
+		}
 
 		if ( $wpdb->last_error !== '' ) {
 			throw new RuntimeException( esc_html( "Ike's Fast Site Search for WooCommerce: $wpdb->last_error" ) );
