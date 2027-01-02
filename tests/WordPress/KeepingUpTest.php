@@ -178,6 +178,63 @@ it( 'follows a custom field that is deleted from very many products where the ho
 	expect( $thrown_away )->toBe( array() )->and( $asked )->toBeArray();
 } );
 
+// An import can leave several. WordPress gives the first one, and takes names in capitals for others.
+it( 'reads of each custom field only what WooCommerce reads', function () {
+	[ $shirt, $crimson, $teal ] = a_shirt();
+	$lamp                       = a_product( 'Lamp', array( 'global_unique_id' => '9780201379624' ), array( 'Material' => array( 'Brass' ), 'pa_color' => array( 'Crimson' ) ) );
+	add_post_meta( $crimson, '_variation_description', 'Handwoven.' );
+	update_post_meta( $teal, '_variation_description', '' );
+	add_post_meta( $teal, '_variation_description', 'Knitted.' );
+	add_post_meta( $lamp, '_product_attributes', array() );
+	$GLOBALS['wpdb']->insert( $GLOBALS['wpdb']->postmeta, array( 'post_id' => $lamp, 'meta_key' => '_GLOBAL_UNIQUE_ID', 'meta_value' => '5901234123457' ) );
+	do_action( 'ikes_fast_site_search_reindex', array( $shirt, $lamp ) );
+	shop_request_ends();
+
+	expect( get_post_meta( $teal, '_variation_description', true ) )->toBe( '' );
+	expect( products( 'embroidered' ) )->toBe( array( $shirt ) )
+		->and( products( 'handwoven' ) )->toBe( array() )
+		->and( products( 'knitted' ) )->toBe( array() )
+		->and( products( 'brass' ) )->toBe( array( $lamp ) )
+		->and( products( 'crimson' ) )->toContain( $lamp )
+		->and( products( '9780201379624' ) )->toBe( array( $lamp ) )
+		->and( products( '5901234123457' ) )->toBe( array() );
+
+	// Without the first one, the second one counts.
+	$first = (int) $GLOBALS['wpdb']->get_var( $GLOBALS['wpdb']->prepare( "SELECT MIN( meta_id ) FROM {$GLOBALS['wpdb']->postmeta} WHERE post_id = %d AND meta_key = '_variation_description'", $crimson ) );
+	expect( read_again( fn () => delete_metadata_by_mid( 'post', $first ) ) )->toBe( array( $shirt ) );
+	shop_request_ends();
+	expect( products( 'embroidered' ) )->toBe( array() )->and( products( 'handwoven' ) )->toBe( array( $shirt ) );
+} );
+
+it( 'reads a product with very many attributes where the host throws long statements away', function () {
+	global $wpdb;
+
+	$names = array_map( fn ( int $number ) => "specification-number-$number", range( 100001, 100520 ) );
+
+	foreach ( $names as $name ) {
+		$rows[] = "( '$name', '$name', 'select', 'menu_order', 0 )";
+	}
+
+	$wpdb->query( "INSERT INTO {$wpdb->prefix}woocommerce_attribute_taxonomies ( attribute_name, attribute_label, attribute_type, attribute_orderby, attribute_public ) VALUES " . implode( ',', $rows ) );
+	delete_transient( 'wc_attribute_taxonomies' );
+	new_shop_request();
+	$lamp = a_product( 'Lamp', array(), array( 'pa_color' => array( 'Crimson' ) ) );
+	$all  = get_post_meta( $lamp, '_product_attributes', true );
+
+	foreach ( $names as $name ) {
+		$all[ "pa_$name" ] = array( 'name' => "pa_$name", 'value' => '', 'position' => 1, 'is_visible' => 1, 'is_variation' => 0, 'is_taxonomy' => 1 );
+	}
+
+	update_post_meta( $lamp, '_product_attributes', $all );
+	[ $fields, $thrown_away ] = without_long_selects( fn () => apply_filters( 'ikes_fast_site_search_batch_fields', array(), array( $lamp ) ) );
+
+	$wpdb->query( "DELETE FROM {$wpdb->prefix}woocommerce_attribute_taxonomies WHERE attribute_name LIKE 'specification-%'" );
+	delete_transient( 'wc_attribute_taxonomies' );
+	new_shop_request();
+
+	expect( $thrown_away )->toBe( array() )->and( $fields[ $lamp ]['product_attributes'] )->toBe( 'Crimson' );
+} );
+
 // WooCommerce 10.3 gives the IDs of the first site for all sites of a network that one program works on.
 it( 'notices a hidden product where WooCommerce has the IDs of another site', function () {
 	$lamp      = a_product( 'Lamp' );

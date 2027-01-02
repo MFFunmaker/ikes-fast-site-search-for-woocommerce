@@ -157,12 +157,13 @@ final readonly class ProductTexts {
 		global $wpdb;
 
 		$rows = self::rows(
-			'SELECT v.post_parent AS id, v.ID AS variation, m.meta_key AS name, m.meta_value AS text
+			'SELECT v.post_parent AS id, v.ID AS variation, m.meta_id, m.meta_key AS name, m.meta_value AS text
 			FROM %i v JOIN %i m ON m.post_id = v.ID
 			WHERE v.post_parent IN (' . self::marks( $product_ids, '%d' ) . ") AND v.post_type = 'product_variation' AND v.post_status = 'publish'
-			AND m.meta_key IN ('_price', '_sku', '_global_unique_id', '_variation_description') AND m.meta_value <> ''",
+			AND m.meta_key IN ('_price', '_sku', '_global_unique_id', '_variation_description')",
 			array( $wpdb->posts, $wpdb->postmeta, ...$product_ids )
 		);
+		$rows = self::first_of_each( $rows, 'variation' );
 
 		// One without a price is not for sale, and the shop doesn't show it.
 		$for_sale = array_column( wp_list_filter( $rows, array( 'name' => '_price' ) ), 'id', 'variation' );
@@ -180,15 +181,18 @@ final readonly class ProductTexts {
 		global $wpdb;
 
 		$rows  = self::rows(
-			'SELECT post_id AS id, meta_key AS name, meta_value AS text FROM %i
-			WHERE post_id IN (' . self::marks( $product_ids, '%d' ) . ") AND meta_key IN ('_global_unique_id', '_product_attributes') AND meta_value <> ''",
+			'SELECT post_id AS id, meta_id, meta_key AS name, meta_value AS text FROM %i
+			WHERE post_id IN (' . self::marks( $product_ids, '%d' ) . ") AND meta_key IN ('_global_unique_id', '_product_attributes')",
 			array( $wpdb->postmeta, ...$product_ids )
 		);
 		$shown = array();
 
-		foreach ( $rows as $row ) {
+		foreach ( self::first_of_each( $rows, 'id' ) as $row ) {
 			if ( $row->name === '_global_unique_id' ) {
 				yield array( $row->id, 'product_barcodes', $row->text );
+			}
+
+			if ( $row->name !== '_product_attributes' ) {
 				continue;
 			}
 
@@ -202,22 +206,23 @@ final readonly class ProductTexts {
 			}
 		}
 
-		$taxonomies = array_values( array_filter( array_unique( array_merge( ...array_values( $shown ) ) ), self::is_ours( ... ) ) );
+		$ours = array_filter( array_unique( array_merge( ...array_values( $shown ) ) ), self::is_ours( ... ) );
 
-		if ( ! $taxonomies ) {
+		if ( ! $ours ) {
 			return;
 		}
 
+		// An import can leave hundreds of attributes, and their names would make the statement too long for some hosts.
 		$terms = self::rows(
 			'SELECT r.object_id AS id, x.taxonomy, t.name AS text FROM %i r
 			JOIN %i x ON x.term_taxonomy_id = r.term_taxonomy_id
 			JOIN %i t ON t.term_id = x.term_id
-			WHERE r.object_id IN (' . self::marks( $shown, '%d' ) . ') AND x.taxonomy IN (' . self::marks( $taxonomies, '%s' ) . ')',
-			array( $wpdb->term_relationships, $wpdb->term_taxonomy, $wpdb->terms, ...array_keys( $shown ), ...$taxonomies )
+			WHERE r.object_id IN (' . self::marks( $shown, '%d' ) . ') AND x.taxonomy LIKE %s',
+			array( $wpdb->term_relationships, $wpdb->term_taxonomy, $wpdb->terms, ...array_keys( $shown ), 'pa\\_%' )
 		);
 
 		foreach ( $terms as $row ) {
-			if ( in_array( $row->taxonomy, $shown[ $row->id ], true ) ) {
+			if ( in_array( $row->taxonomy, $ours, true ) && in_array( $row->taxonomy, $shown[ $row->id ], true ) ) {
 				yield array( $row->id, 'product_attributes', $row->text );
 			}
 		}
@@ -250,6 +255,29 @@ final readonly class ProductTexts {
 				yield array( $row->id, 'product_reviews', $row->text );
 			}
 		}
+	}
+
+	/**
+	 * WordPress only gives the first custom field that a post has with exactly this name, and so that is the one that visitors see.
+	 * An import can leave several, and for most databases "_SKU" is the same name as "_sku".
+	 *
+	 * @param list<object{meta_id: string, name: string, text: string|null}> $rows
+	 * @param string                                                         $post What the ID of the post is called in them.
+	 *
+	 * @return list<object> The first of each, when there is something in it.
+	 */
+	private static function first_of_each( array $rows, string $post ): array {
+		$first = array();
+
+		foreach ( $rows as $row ) {
+			$key = "{$row->$post} $row->name";
+
+			if ( (int) $row->meta_id < (int) ( $first[ $key ]->meta_id ?? PHP_INT_MAX ) ) {
+				$first[ $key ] = $row;
+			}
+		}
+
+		return array_values( array_filter( $first, fn ( object $row ) => (string) $row->text !== '' ) );
 	}
 
 	/**

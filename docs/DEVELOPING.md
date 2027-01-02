@@ -72,6 +72,10 @@ price, a new stock number or a new slug of an attribute changes no text. The fir
 at once, and the others together an hour later. But when a review comes with stars, WooCommerce saves the product with its new
 rating, and then Fast Site Search reads it by itself.
 
+When a post has several custom fields with the same name, only the first one counts, as in WooCommerce. One thing nobody follows:
+code that gives a custom field another name. WordPress doesn't tell the old one, and to look it up would take a query for every
+custom field that WooCommerce saves, which made saving a product with 30 of them a quarter slower.
+
 **The filters.** WooCommerce's older widgets search again, each for itself, and its older blocks don't know the words. So
 `ProductFilters` asks once for all products of the page, and puts that list in place of WooCommerce's conditions. The newer
 blocks copy the query of the page, so the list goes in there. When a filter is chosen, the page itself gets the list too.
