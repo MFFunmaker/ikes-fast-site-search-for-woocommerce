@@ -21,11 +21,17 @@ final class FoundProducts {
 	 */
 	private const string ANY_ORDER = 'ID';
 
+	/** A list of so many products fits into a statement everywhere. Some hosts throw away a SELECT with more than 16,384 bytes. */
+	private const int SHORT_LIST = 1000;
+
 	/** Where the index has codes and barcodes: those of products, those of their variations, and the barcodes of both. */
 	private const array CODES = array( 'meta:_sku', 'product_variation_codes', 'product_barcodes' );
 
 	/** @var array<string, list<int>|null> By search, because several filters of a page ask for the same. */
 	private array $found = array();
+
+	/** Whether the host takes long statements. Null until somebody has to know. */
+	private ?bool $takes_long_ones = null;
 
 	/**
 	 * What Fast Site Search finds.
@@ -60,6 +66,28 @@ final class FoundProducts {
 		}
 
 		return $this->found[ $key ];
+	}
+
+	/**
+	 * Whether the database gets a statement with all of these products. Where it doesn't, WordPress gives the rows of the
+	 * statement before, and a page shows nothing or something else.
+	 *
+	 * @param list<int> $product_ids
+	 */
+	public function fit_in_a_statement( array $product_ids ): bool {
+		return count( $product_ids ) <= self::SHORT_LIST || ( $this->takes_long_ones ??= self::takes_long_ones() );
+	}
+
+	private static function takes_long_ones(): bool {
+		global $wpdb;
+
+		// It is thrown away before WordPress forgets the rows of the statement before.
+		$wpdb->last_result = array();
+		$shows_errors      = $wpdb->suppress_errors();
+		$answer            = $wpdb->get_var( 'SELECT 1 /*' . str_repeat( ' ', 17000 ) . '*/' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- It reads nothing.
+		$wpdb->suppress_errors( $shows_errors );
+
+		return $answer === '1';
 	}
 
 	/**

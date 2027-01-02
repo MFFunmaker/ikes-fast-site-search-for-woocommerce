@@ -392,6 +392,30 @@ it( 'filters a search that finds very many products without taking much memory',
 	'without a word, by price' => array( array( 'search' => 'chair -children', 'orderby' => 'price' ) ),
 ) );
 
+// Such as WP Engine, for statements with more than 16,384 bytes.
+it( 'filters and counts very many products where the host throws long statements away', function ( string $words ) {
+	$chairs = array( a_product( 'Walnut Chair', array( 'regular_price' => '20' ) ), a_product( 'Walnut Chair', array( 'regular_price' => '30' ) ) );
+	wp_set_object_terms( $chairs[0], a_term( 'Seating', 'product_cat' ), 'product_cat' );
+	copy_products( $chairs, 11 );
+	$total  = fn ( array $more ) => (int) ask( '/wc/store/v1/products', array( 'search' => $words ) + $more )->get_headers()['X-WP-Total'];
+	$prices = function ( array $more ) use ( $words ): string {
+		$range = ask( '/wc/store/v1/products/collection-data', array( 'search' => $words, 'calculate_price_range' => true ) + $more )->get_data()['price_range'];
+		return "$range->min_price-$range->max_price";
+	};
+
+	[ , $thrown_away ] = without_long_selects(
+		function () use ( $total, $prices ) {
+			expect( $total( array() ) )->toBe( 4096 )
+				->and( $total( array( 'min_price' => '2500' ) ) )->toBe( 2048 )
+				->and( $total( array( 'min_price' => '2500', 'orderby' => 'price' ) ) )->toBe( 2048 );
+			expect( $prices( array() ) )->toBe( '2000-3000' )
+				->and( $prices( array( 'ikes_fast_site_search_within' => array( 'product_cat' => 'seating' ) ) ) )->toBe( '2000-2000' );
+		}
+	);
+
+	expect( $thrown_away )->toBe( array() );
+} )->with( array( 'words' => 'walnut chair', 'a phrase' => '"walnut chair"' ) );
+
 it( 'finds sold-out products only where the shop shows them', function () {
 	$ids = rooms();
 	update_option( 'woocommerce_hide_out_of_stock_items', 'yes' );

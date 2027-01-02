@@ -86,6 +86,14 @@ WooCommerce's work: pages, totals, order and other conditions. A search for a "p
 WordPress in the shop, so also here. A request for variations, or for an exact SKU or slug, is left as it is, because variations
 are not in the index themselves. WooCommerce answers it with hidden products too, whether this plugin is there or not.
 
+**Hosts that throw long statements away.** WP Engine does that with every SELECT that has more than 16,384 bytes, and WordPress
+then gives the rows of the statement before. The list of up to 1,000 products always fits. When a search finds more, this plugin
+tries once per page whether the host takes long statements. If it doesn't, there is no list. The index still answers the page and
+the Store API, also with a filter, but a filter can then bring products with only some of the words. The widgets and the older
+blocks count in WooCommerce's own way, which finds nothing after a typo. WooCommerce's newer blocks, and its older one for
+attributes, write all products that were found into statements of their own. So on such a host they can't count more than about
+2,500 products, with this plugin or without it.
+
 **Hidden products** are not in the index, but the index can be some minutes behind: after many products are hidden at once, and
 when this plugin has just been turned on. So whatever counts, and the Store API, also have the condition with which WooCommerce
 leaves hidden products out of the pages of the shop. So do searches through WordPress's own `/wp/v2/search` and `/wp/v2/product`,

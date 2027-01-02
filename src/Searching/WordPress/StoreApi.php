@@ -26,10 +26,16 @@ final class StoreApi {
 	private const int LONGEST = 1600;
 
 	/** What the request that is being answered has as its search. */
+	private string $asked = '';
+
+	/** The words to look for. */
 	private string $words = '';
 
 	/** @var list<int>|null All products with these words, where the search alone can't answer the request. */
 	private ?array $found = null;
+
+	/** @var array<string, mixed> The terms of the page, by taxonomy, when there is no list that keeps to them. */
+	private array $within = array();
 
 	/** Whether WordPress answers this search, and not Fast Site Search. */
 	private bool $is_by_wordpress = false;
@@ -49,7 +55,7 @@ final class StoreApi {
 	 * Before a request is answered that asks for products, or how many there are of each kind.
 	 */
 	public function prepare( WP_REST_Request $request, string $words ): void {
-		$this->words = '';
+		$this->asked = '';
 
 		// These can be for variations, which are not in the index themselves.
 		if ( $request['type'] === 'variation' || ! empty( $request['sku'] ) || ! empty( $request['slug'] ) ) {
@@ -66,7 +72,9 @@ final class StoreApi {
 		$best_first            = ! array_intersect_key( $address, array_flip( array( 'order', 'orderby', self::SORTED ) ) );
 		$within                = array_intersect_key( (array) $request[ self::WITHIN ], array_flip( get_object_taxonomies( 'product' ) ) );
 		$with_sold_out         = ! empty( $request['stock_status'] );
+		$asked                 = $words;
 		$this->found           = null;
+		$this->within          = array();
 		$this->is_by_wordpress = false;
 
 		if ( $this->products->is_answered( $words ) ) {
@@ -85,11 +93,18 @@ final class StoreApi {
 
 		if ( $counts ) {
 			// WooCommerce keeps some of the numbers for a day, by the conditions of the request. So they have to tell the list.
-			$words .= ' ' . md5( implode( ',', (array) $this->found ) );
-			$request->set_param( 'search', $words );
+			$asked .= ' ' . md5( implode( ',', (array) $this->found ) );
+			$request->set_param( 'search', $asked );
+		}
+
+		if ( $this->found !== null && ! $this->products->fit_in_a_statement( $this->found ) ) {
+			// Then the words are in the query instead. Fast Site Search has WordPress answer where its own list is too long as well.
+			$this->found  = null;
+			$this->within = $within;
 		}
 
 		$this->best_first = $best_first && ! $counts;
+		$this->asked      = $asked;
 		$this->words      = $words;
 	}
 
@@ -99,7 +114,7 @@ final class StoreApi {
 	private function search( WP_Query $query ): void {
 		$words = $query->get( 'search' );
 
-		if ( $this->words === '' || ! is_string( $words ) || trim( $words ) !== $this->words ) {
+		if ( $this->asked === '' || ! is_string( $words ) || trim( $words ) !== $this->asked ) {
 			return;
 		}
 
@@ -108,6 +123,7 @@ final class StoreApi {
 		if ( $this->found === null ) {
 			// WooCommerce itself leaves out what is sold out, where the shop hides that.
 			$query->set( 'tax_query', array_filter( array( $query->get( 'tax_query' ), FoundProducts::not_hidden( true ) ) ) );
+			array_map( $query->set( ... ), array_keys( $this->within ), $this->within );
 
 			if ( $this->is_by_wordpress ) {
 				// WordPress gives customers products with a password too. The index has none.

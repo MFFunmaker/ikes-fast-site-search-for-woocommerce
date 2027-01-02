@@ -61,10 +61,13 @@ final class ProductFilters {
 	}
 
 	/**
-	 * @return list<int>|null Null when Fast Site Search answers no searches.
+	 * @return list<int>|null Null when Fast Site Search answers no searches, and when these are too many for a statement on this
+	 *     host. Then WooCommerce counts in its own way.
 	 */
 	private function found(): ?array {
-		return $this->found_by_index() ?? $this->products->by_wordpress( $this->words, (array) $this->page->query );
+		$found = $this->found_by_index() ?? $this->products->by_wordpress( $this->words, (array) $this->page->query );
+
+		return $found !== null && $this->products->fit_in_a_statement( $found ) ? $found : null;
 	}
 
 	/**

@@ -372,6 +372,28 @@ it( 'filters and counts very many products without taking much memory', function
 	'by price'       => array( array( 'orderby' => 'price' ) ),
 ) );
 
+// Such as WP Engine, for statements with more than 16,384 bytes. WordPress then gives the rows of the statement before. WooCommerce
+// itself writes such statements when its blocks count attributes, so there is nothing to see there.
+it( 'filters and counts very many products where the host throws long statements away', function ( string $words, string $remark ) {
+	[ $chairs, $table ] = furniture();
+	copy_products( array( ...$chairs, $table ), 10 );
+
+	[ , $thrown_away ] = without_long_selects(
+		function () use ( $words ) {
+			expect( results_page( $words )->found_posts )->toBe( 3072 );
+			expect( widgets() )->toMatchArray( array( 'colors' => 'Blue (2048) Red (2048)', 'ratings' => '5 (1024) 4 (2048)', 'prices' => '20-40' ) );
+
+			$page = results_page( $words, array( 'filter_color' => 'red' ) );
+			expect( $page->found_posts )->toBe( 2048 );
+			expect( array_unique( wp_list_pluck( $page->posts, 'post_title' ) ) )->toBe( array( 'Walnut Chair' ) );
+			expect( widgets()['colors'] )->toBe( 'Blue (1024) Red (2048)' );
+		},
+		$remark
+	);
+
+	expect( $thrown_away )->toBe( array() );
+} )->with( array( 'words' => 'walnut chair', 'a phrase' => '"walnut chair"' ) )->with( array( 'and nothing is left' => '', 'and a remark is left' => '/* From [example.test/] */' ) );
+
 it( 'changes nothing where Fast Site Search is turned off', function ( string $words, array $address ) {
 	furniture();
 	$address = array( 's' => $words, 'post_type' => 'product' ) + $address;
