@@ -98,8 +98,9 @@ visitors have to see what the editor shows.
 
 **Exact codes.** When the typed words are exactly the code or the barcode of a product or a variation, that product gets the
 first place in WordPress's own `ORDER BY`, and the others follow as WordPress sorts them. That is one look-up in WooCommerce's
-table, and a second one for what can be a barcode. When there is such a product, one more search asks whether the index finds it
-by this code. If not, nothing changes for the others either. Otherwise their order would give away the code.
+table, and a second one for what can be a barcode. Several products can have the code, such as a draft, or the translations of one
+product. So one more search asks which of them the index finds by this code. If it finds none, nothing changes for the others
+either. Otherwise their order would give away the code of a product that is hidden, or that only members may read.
 
 ## For other plugins
 

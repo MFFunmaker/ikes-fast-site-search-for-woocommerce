@@ -341,6 +341,73 @@ it( 'finds a book by its ISBN with and without dashes', function ( string $typed
 } )->with( array( '978-3-16-148410-0', '978 3 16 148410 0', '9783161484100' ) );
 
 /**
+ * Gives a product a code that another one has. WooCommerce allows that for the translations of a product, for example.
+ */
+function same_code( int $product_id, string $key, string $code ): void {
+	update_post_meta( $product_id, $key, $code );
+	$GLOBALS['wpdb']->update( $GLOBALS['wpdb']->wc_product_meta_lookup, array( ltrim( $key, '_' ) => $code ), array( 'product_id' => $product_id ) );
+	do_action( 'ikes_fast_site_search_reindex', (int) ( wp_get_post_parent_id( $product_id ) ?: $product_id ) );
+	shop_request_ends();
+}
+
+/**
+ * Something that by its words alone comes before the product with this code.
+ */
+function a_part_for( string $code, string $name = 'Filter' ): int {
+	return a_product( "$name for $code", array( 'sku' => "$code-1", 'description' => "Fits the $code. Nothing else fits the $code." ) );
+}
+
+it( 'shows the product with exactly this code first when another one has it that nobody finds', function ( Closure $make, string $key, string $code ) {
+	$other    = $make();
+	$polisher = a_product( 'Polisher' );
+	$filter   = a_part_for( $code );
+	same_code( $other, $key, $code );
+	same_code( $polisher, $key, $code );
+
+	expect( products( $code ) )->toBe( array( $polisher, $filter ) );
+} )->with( array(
+	'a draft'                        => fn () => a_product( 'Polisher', array( 'status' => 'draft' ) ),
+	'a hidden product'               => fn () => a_product( 'Polisher', array( 'catalog_visibility' => 'hidden' ) ),
+	'one in the trash'               => function () {
+		$id = a_product( 'Polisher' );
+		wp_trash_post( $id );
+		return $id;
+	},
+	'a variation that is turned off' => fn () => a_variable_product( 'Broom', array( 'Red' => array( 'status' => 'private' ), 'Blue' => array() ) )[1]['Red'],
+) )->with( array( 'a code' => array( '_sku', 'XK-900' ), 'a barcode' => array( '_global_unique_id', '4006381333931' ) ) );
+
+// In a shop with several languages each product is there once for each. A plugin for that gives every search only those of its own.
+it( 'shows the product with exactly this code first in every language', function () {
+	$english = array( a_product( 'Polisher' ), a_part_for( 'XK-900' ) );
+	$german  = array( a_product( 'Poliermaschine' ), a_part_for( 'XK-900', 'Ersatz' ) );
+	same_code( $english[0], '_sku', 'XK-900' );
+	same_code( $german[0], '_sku', 'XK-900' );
+
+	foreach ( array( $english, $german ) as $language ) {
+		$only = fn ( string $where ) => "$where AND {$GLOBALS['wpdb']->posts}.ID IN (" . implode( ',', $language ) . ')';
+		with_filter( 'posts_where', $only, fn () => expect( products( 'XK-900' ) )->toBe( $language ) );
+	}
+
+	expect( array_slice( products( 'XK-900' ), 0, 2 ) )->toEqualCanonicalizing( array( $english[0], $german[0] ) );
+} );
+
+it( 'shows the product with exactly this barcode first when something hidden has it as its code', function () {
+	a_product( 'Box', array( 'sku' => '4006381333931', 'status' => 'draft' ) );
+	$pen    = a_product( 'Pen', array( 'global_unique_id' => '4006381333931' ) );
+	$refill = a_part_for( '4006381333931' );
+
+	expect( products( '4006381333931' ) )->toBe( array( $pen, $refill ) );
+} );
+
+it( 'shows the book with exactly this ISBN first, however its dashes are typed', function ( string $isbn ) {
+	$typed    = str_replace( '-', '', $isbn );
+	$book     = a_product( 'Book', array( 'global_unique_id' => $isbn ) );
+	$workbook = a_part_for( $typed, 'Workbook' );
+
+	expect( products( $typed ) )->toBe( array( $book, $workbook ) );
+} )->with( array( '978-3-16-148410-0', '978-0-306-40615-7', '978-99921-58-10-4', '979-10-90636-07-1', '978-3161484100', '9783161484100', '0-306-40615-2', '3-598-21508-8' ) );
+
+/**
  * @param array<string, mixed> $settings Those of the block.
  * @param array<string, mixed> $query    What the block has as its query, beside what is usual.
  *

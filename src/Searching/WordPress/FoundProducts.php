@@ -10,10 +10,10 @@ use WP_Query;
 final class FoundProducts {
 
 	/**
-	 * Marks the search of is_found(). It asks for no order, but another plugin can set one for every search. Without the
+	 * Marks the search of found_by_code(). It asks for no order, but another plugin can set one for every search. Without the
 	 * mark, code_first() would then search again and again.
 	 */
-	private const string FOR_ONE_PRODUCT = 'ikes_fast_site_search_for_woocommerce_for_one_product';
+	private const string BY_CODE = 'ikes_fast_site_search_for_woocommerce_by_code';
 
 	/**
 	 * For a search whose order doesn't matter. Fast Site Search sorts by this when a search asks for no order. But many shops
@@ -79,35 +79,83 @@ final class FoundProducts {
 	public static function code_first( string $order, WP_Query $search ): string {
 		$code = trim( (string) $search->get( 's' ) );
 
-		if ( $order === '' || $code === '' || $search->get( self::FOR_ONE_PRODUCT ) || ! array_intersect( (array) $search->get( 'post_type' ), array( '', 'any', 'product' ) ) ) {
+		if ( $order === '' || $code === '' || $search->get( self::BY_CODE ) || ! array_intersect( (array) $search->get( 'post_type' ), array( '', 'any', 'product' ) ) ) {
 			return $order;
 		}
 
-		$id = (int) wc_get_product_id_by_sku( $code );
+		$products = self::found_by_code( $code, self::with_code( 'sku', array( $code ) ) );
 
 		// All barcodes have at least eight digits, maybe with dashes, and some end with an X. Older versions of WooCommerce
 		// read a whole table to find one, so nothing else is looked up.
-		if ( ! $id && preg_match( '/^[\d-]{8,}X?$/i', $code ) ) {
-			$id = (int) wc_get_product_id_by_global_unique_id( $code );
+		if ( ! $products && preg_match( '/^[\d-]{8,}X?$/i', $code ) ) {
+			$products = self::found_by_code( $code, self::with_code( 'global_unique_id', self::barcodes( $code ) ) );
 		}
 
-		// A variation is shown by its product, if it is turned on and for sale. ProductTexts::variations() has the same rule.
-		if ( $id && get_post_type( $id ) === 'product_variation' ) {
-			$id = get_post_status( $id ) === 'publish' && get_post_meta( $id, '_price', true ) !== '' ? (int) wp_get_post_parent_id( $id ) : 0;
-		}
-
-		return $id && self::is_found( $id, $code ) ? "{$GLOBALS['wpdb']->posts}.ID = $id DESC, $order" : $order;
+		return $products ? "{$GLOBALS['wpdb']->posts}.ID IN (" . implode( ',', $products ) . ") DESC, $order" : $order;
 	}
 
 	/**
-	 * Whether visitors find this product by this code. Where they don't, nothing may change for the others either. That
-	 * would give away that there is such a code.
+	 * @param non-empty-list<string> $codes
+	 *
+	 * @return list<int> The products with one of these codes, or with a variation that has it. They can be several: a draft
+	 *     can have the code of another product, and in a shop with several languages each has its own product.
 	 */
-	private static function is_found( int $product, string $code ): bool {
+	private static function with_code( string $column, array $codes ): array {
+		global $wpdb;
+
+		// A variation is shown by its product, if it is turned on and for sale. ProductTexts::variations() has the same rule.
+		$sql = "SELECT DISTINCT IF( p.post_type = 'product', p.ID, p.post_parent ) FROM %i l JOIN %i p ON p.ID = l.product_id
+			WHERE l.%i IN (" . implode( ',', array_fill( 0, count( $codes ), '%s' ) ) . ") AND p.post_status <> 'trash' AND (
+				p.post_type = 'product' OR (
+					p.post_type = 'product_variation' AND p.post_status = 'publish'
+					AND EXISTS ( SELECT 1 FROM %i WHERE post_id = p.ID AND meta_key = '_price' AND meta_value <> '' )
+				)
+			) LIMIT 100";
+
+		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery, PluginCheck.Security.DirectDB.UnescapedDBParameter -- It is prepared here, and a search asks only once.
+		return array_map( intval( ... ), $wpdb->get_col( $wpdb->prepare( $sql, array( $wpdb->wc_product_meta_lookup, $wpdb->posts, $column, ...$codes, $wpdb->postmeta ) ) ) );
+	}
+
+	/**
+	 * @return non-empty-list<string> What a shop can have written for this barcode. Many people type an ISBN without its dashes,
+	 *     and where those are depends on the country and the publisher.
+	 */
+	private static function barcodes( string $typed ): array {
+		$written = array( $typed );
+
+		if ( preg_match( '/^(97[89])?\d{9}[\dX]$/i', $typed ) ) {
+			$prefix    = strlen( $typed ) === 13 ? substr( $typed, 0, 3 ) . '-' : '';
+			$number    = substr( $typed, -10, 9 );
+			$check     = substr( $typed, -1 );
+			$written[] = $prefix . $number . $check;
+
+			foreach ( range( 1, 5 ) as $country ) {
+				foreach ( range( 2, 8 - $country ) as $publisher ) {
+					$written[] = $prefix . substr( $number, 0, $country ) . '-' . substr( $number, $country, $publisher ) . '-' . substr( $number, $country + $publisher ) . "-$check";
+				}
+			}
+		}
+
+		return $written;
+	}
+
+	/**
+	 * Those of these products that visitors find by this code. Where they don't, nothing may change for the others either. That
+	 * would give away that there is such a code.
+	 *
+	 * @param list<int> $products
+	 *
+	 * @return list<int>
+	 */
+	private static function found_by_code( string $code, array $products ): array {
+		if ( ! $products ) {
+			return array();
+		}
+
 		$search = array(
-			self::FOR_ONE_PRODUCT => true,
-			'post__in'            => array( $product ),
-			'orderby'             => self::ANY_ORDER,
+			self::BY_CODE => true,
+			'post__in'    => $products,
+			'orderby'     => self::ANY_ORDER,
 		);
 		// Its name or its description can have the same word. For a product that only members may read, the index has no codes.
 		$only_codes = static fn ( mixed $weights ): array => array_intersect_key( (array) $weights, array_flip( self::CODES ) );
@@ -115,7 +163,7 @@ final class FoundProducts {
 		add_filter( 'ikes_fast_site_search_weights', $only_codes, PHP_INT_MAX );
 
 		try {
-			return (bool) ( new WP_Query() )->query( $search + self::search( $code, false ) );
+			return array_map( intval( ... ), ( new WP_Query() )->query( $search + self::search( $code, false ) ) );
 		} finally {
 			remove_filter( 'ikes_fast_site_search_weights', $only_codes, PHP_INT_MAX );
 		}
