@@ -223,6 +223,57 @@ function a_review( int $product_id, string $text, array $more = array() ): int {
 }
 
 /**
+ * Leaves a product out of the search, as its owner does with the checkbox in the editor.
+ */
+function leave_out( int $product_id ): void {
+	$user = get_current_user_id();
+	wp_set_current_user( 1 );
+	$request = new WP_REST_Request( 'POST', "/wp/v2/product/$product_id" );
+	$request->set_body_params( array( 'ikes_fast_site_search_left_out' => true ) );
+	$is_left_out = rest_do_request( $request )->get_data()['ikes_fast_site_search_left_out'] ?? null;
+	wp_set_current_user( $user );
+	expect( $is_left_out )->toBeTrue();
+	shop_request_ends();
+}
+
+/**
+ * Copies products as they are in the database, which takes a second for thousands. They are in the index after this.
+ *
+ * @param non-empty-list<int> $ids   The newest posts of the shop, one after the other.
+ * @param int                 $times How often to have twice as many of them.
+ */
+function copy_products( array $ids, int $times ): void {
+	global $wpdb;
+
+	$first  = min( $ids );
+	$many   = max( $ids ) - $first + 1;
+	$tables = array(
+		$wpdb->posts                                  => array( 'ID' ),
+		$wpdb->postmeta                               => array( 'post_id' ),
+		$wpdb->term_relationships                     => array( 'object_id' ),
+		$wpdb->wc_product_meta_lookup                 => array( 'product_id' ),
+		"{$wpdb->prefix}wc_product_attributes_lookup" => array( 'product_id', 'product_or_parent_id' ),
+	);
+
+	foreach ( range( 1, $times ) as $time ) {
+		foreach ( $tables as $table => $keys ) {
+			$columns = array_diff( $wpdb->get_col( "DESCRIBE $table" ), array( 'meta_id' ) );
+			$values  = array_map( fn ( string $column ) => in_array( $column, $keys, true ) ? "`$column` + $many" : "`$column`", $columns );
+			$last    = $first + $many - 1;
+			$wpdb->query( "INSERT INTO $table (`" . implode( '`,`', $columns ) . '`) SELECT ' . implode( ',', $values ) . " FROM $table WHERE `$keys[0]` BETWEEN $first AND $last" );
+		}
+
+		$many *= 2;
+	}
+
+	wp_cache_flush();
+	do_action( 'ikes_fast_site_search_reindex', range( $first, $first + $many - 1 ) );
+	shop_request_ends();
+	background_work();
+	new_shop_request();
+}
+
+/**
  * @return list<int> The products that a visitor finds, the best first.
  */
 function products( string $words, array $more = array() ): array {
@@ -287,6 +338,16 @@ function read_again( Closure $work ): array {
  */
 function open_page( array $address, bool $with_this_plugin = true ): WP_Query {
 	new_shop_request( $with_this_plugin );
+
+	return change_page( $address );
+}
+
+/**
+ * The same, but in the request that was going on before.
+ *
+ * @param array<string, string> $address
+ */
+function change_page( array $address ): WP_Query {
 	WC_Query::reset_chosen_attributes();
 
 	$_GET                    = wp_slash( $address );

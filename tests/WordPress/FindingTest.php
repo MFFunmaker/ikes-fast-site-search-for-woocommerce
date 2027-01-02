@@ -35,6 +35,43 @@ it( 'finds a product by a review that is a comment', function () {
 	expect( products( 'glacier' ) )->toBe( array( $lamp ) );
 } );
 
+/**
+ * Something of another plugin that does what it does as soon as PHP makes it out of a text.
+ */
+final class Something_That_Acts {
+	public static int $times = 0;
+
+	public function __wakeup(): void {
+		++self::$times;
+	}
+}
+
+it( 'makes no objects out of what an import has written as attributes', function ( string $written, array $found ) {
+	$lamp = a_product( 'Lamp', array(), array( 'Material' => array( 'Brass' ) ) );
+	$GLOBALS['wpdb']->update( $GLOBALS['wpdb']->postmeta, array( 'meta_value' => $written ), array( 'post_id' => $lamp, 'meta_key' => '_product_attributes' ) );
+	Something_That_Acts::$times = 0;
+
+	do_action( 'ikes_fast_site_search_reindex', $lamp );
+	shop_request_ends();
+
+	expect( Something_That_Acts::$times )->toBe( 0 )
+		->and( products( 'quartz' ) )->toBe( $found ? array( $lamp ) : array() )
+		->and( products( 'lamp' ) )->toBe( array( $lamp ) )
+		->and( index()->failures )->toBe( array() );
+} )->with( function () {
+	$stone = array( 'name' => 'Stone', 'value' => 'Quartz', 'is_visible' => 1, 'is_variation' => 0, 'is_taxonomy' => 0 );
+
+	return array(
+		'an object'                       => array( serialize( new Something_That_Acts() ), array() ),
+		'an object among the attributes'  => array( serialize( array( 'odd' => new Something_That_Acts(), 'stone' => $stone ) ), array( 'quartz' ) ),
+		'an object in an attribute'       => array( serialize( array( 'odd' => array( 'value' => new Something_That_Acts() ) + $stone, 'stone' => $stone ) ), array( 'quartz' ) ),
+		'an object as the name of one'    => array( serialize( array( 'odd' => array( 'name' => new Something_That_Acts() ) + $stone, 'stone' => $stone ) ), array( 'quartz' ) ),
+		'data that is cut off'            => array( substr( serialize( array( 'stone' => $stone ) ), 0, 60 ), array() ),
+		'a text'                          => array( 'Quartz', array() ),
+		'data with spaces around it'      => array( ' ' . serialize( array( 'stone' => $stone ) ) . "\n", array( 'quartz' ) ),
+	);
+} );
+
 // Before WooCommerce 11.4, an import registers the attributes that it makes as if they had pages.
 it( 'finds the values of an attribute without pages, however it is registered', function () {
 	register_taxonomy( 'pa_color', 'product' );
@@ -178,6 +215,7 @@ it( 'shows the product with exactly this code before those that are named after 
 		return $id;
 	},
 	'the code of a variation'  => fn ( string $code ) => a_variable_product( 'Floor Polisher', array( 'Red' => array( 'sku' => $code ), 'Blue' => array() ) )[0],
+	'of a variation for free'  => fn ( string $code ) => a_variable_product( 'Floor Polisher', array( 'Red' => array( 'sku' => $code, 'regular_price' => '0' ), 'Blue' => array() ) )[0],
 ) )->with( array( 'PKR 450-A', 'pkr 450-a', 'only letters' => 'pkrda' ) );
 
 it( 'shows the product with exactly this code first where another plugin changes the order of every search', function ( Closure $change ) {
@@ -240,6 +278,72 @@ it( 'does not even give away by the others that nobody can see the product with 
 	'one that another plugin hides'  => fn () => with_filter( 'ikes_fast_site_search_post_ids', '__return_empty_array', fn () => a_product( 'Polisher', array( 'sku' => 'XK-900' ) ) ),
 ) );
 
+// These products are found by another word of theirs, so only their place could tell.
+it( 'does not give away by the place of a product that it has a code which nobody can see', function ( Closure $make, string $words = 'zircon' ) {
+	$product = $make();
+	$better  = a_product( strtoupper( $words ), array( 'date_created' => '2019-01-01 00:00:00' ) );
+
+	expect( products( $words ) )->toBe( array( $better, $product ) );
+} )->with( array(
+	'of a variation that is turned off'       => fn () => a_variable_product( 'Polisher', array( 'Red' => array( 'sku' => 'zircon', 'status' => 'private' ), 'Blue' => array() ), array( 'description' => 'Works on zircon.' ) )[0],
+	'of a variation without a price'          => fn () => a_variable_product( 'Polisher', array( 'Red' => array( 'sku' => 'zircon', 'regular_price' => '' ), 'Blue' => array() ), array( 'description' => 'Works on zircon.' ) )[0],
+	'the barcode of one that is turned off'   => array( fn () => a_variable_product( 'Pen', array( 'Red' => array( 'global_unique_id' => '4006381333931', 'status' => 'private' ), 'Blue' => array() ), array( 'description' => 'Comes after the 4006381333931.' ) )[0], '4006381333931' ),
+	'the start of the code of another one'    => array( fn () => a_variable_product( 'Polisher', array( 'Red' => array( 'sku' => 'XK-900', 'status' => 'private' ), 'Blue' => array( 'sku' => 'XK-9001' ) ) )[0], 'XK-900' ),
+	'of a product that only members may read' => fn () => with_filter( 'ikes_fast_site_search_members_only', fn ( array $members_only, array $post_ids ) => $post_ids, fn () => a_product( 'A polisher for many kinds of stone, such as zircon', array( 'sku' => 'zircon' ) ) ),
+) );
+
+// WordPress only looks at names and texts, and finds these products by their names.
+it( 'does not give away a code where WordPress answers', function ( string $code, string $name, Closure $search ) {
+	$product = with_filter( 'ikes_fast_site_search_members_only', fn ( array $members_only, array $post_ids ) => $post_ids, fn () => a_product( "A polisher for many kinds of stone, such as $name", array( 'sku' => $code, 'date_created' => '2019-01-01 00:00:00' ) ) );
+	$newest  = a_product( $name );
+
+	expect( $search( fn () => products( $code ) ) )->toBe( array( $newest, $product ) );
+} )->with( array(
+	'because of quotation marks'    => array( '12" x 24"', '12" x 24"', fn ( Closure $work ) => $work() ),
+	'because of a minus'            => array( 'zircon -900', 'zircon', fn ( Closure $work ) => $work() ),
+	'because another plugin says so' => array( 'zircon', 'zircon', fn ( Closure $work ) => with_filter( 'ikes_fast_site_search_answers', '__return_false', $work ) ),
+) );
+
+it( 'does not put a product first because of its code where codes are not searched', function () {
+	$polisher = a_product( 'Polisher', array( 'sku' => 'zircon', 'description' => 'Works on zircon.' ) );
+	$ring     = a_product( 'Zircon', array( 'date_created' => '2019-01-01 00:00:00' ) );
+	expect( products( 'zircon' ) )->toBe( array( $polisher, $ring ) );
+
+	with_filter( 'ikes_fast_site_search_weights', fn ( array $weights ) => array( 'meta:_sku' => 0 ) + $weights, fn () => expect( products( 'zircon' ) )->toBe( array( $ring, $polisher ) ) );
+} );
+
+it( 'goes by what each kind of code is worth when it puts a product first', function ( array $weights, Closure $make, bool $is_first ) {
+	$machine = $make();
+	$other   = a_product( 'Zircon', array( 'date_created' => '2021-01-01' ) );
+
+	with_filter( 'ikes_fast_site_search_weights', fn () => $weights + array( 'title' => 5 ), fn () => expect( products( 'zircon' ) )->toBe( $is_first ? array( $machine, $other ) : array( $other, $machine ) ) );
+} )->with( array(
+	'all custom fields'              => array( array( 'meta:*' => 1 ), fn () => a_product( 'Polisher', array( 'sku' => 'zircon' ) ), true ),
+	'everything'                     => array( array( '*' => 1 ), fn () => a_product( 'Polisher', array( 'sku' => 'zircon' ) ), true ),
+	'everything, for a variation'    => array( array( '*' => 1 ), fn () => a_variable_product( 'Polisher', array( 'Red' => array( 'sku' => 'zircon' ) ) )[0], true ),
+	'only the codes of variations'   => array( array( 'product_variation_codes' => 1 ), fn () => a_variable_product( 'Polisher', array( 'Red' => array( 'sku' => 'zircon-red' ) ), array( 'sku' => 'zircon' ) )[0], false ),
+	'only the codes of whole products' => array( array( 'meta:_sku' => 1 ), fn () => a_variable_product( 'Polisher', array( 'Red' => array( 'sku' => 'zircon' ) ), array( 'sku' => 'zircon-10' ) )[0], false ),
+) );
+
+// Such as one that looks for posts to go with every search.
+it( 'lets another plugin search while it looks for a code', function () {
+	$lamp    = a_product( 'Brass lamp' );
+	$machine = a_product( 'Polisher', array( 'sku' => 'zircon' ) );
+	$found   = array();
+	$search  = function () use ( &$search, &$found ) {
+		remove_action( 'pre_get_posts', $search );
+		$found[] = products( 'brass' );
+		add_action( 'pre_get_posts', $search );
+	};
+
+	add_action( 'pre_get_posts', $search );
+	expect( products( 'zircon' ) )->toBe( array( $machine ) );
+	remove_action( 'pre_get_posts', $search );
+
+	expect( count( $found ) )->toBeGreaterThan( 1 );
+	expect( array_unique( $found, SORT_REGULAR ) )->toBe( array( array( $lamp ) ) );
+} );
+
 // A shop can hide what is sold out. Then the others are shown as if there were no such code.
 it( 'does not look for a code that only a hidden, sold-out product has', function () {
 	a_product( 'Polisher', array( 'sku' => 'XK-900', 'stock_status' => 'outofstock' ) );
@@ -280,6 +384,84 @@ it( 'finds a book by its ISBN with and without dashes', function ( string $typed
 
 	expect( products( $typed )[0] ?? null )->toBe( $book );
 } )->with( array( '978-3-16-148410-0', '978 3 16 148410 0', '9783161484100' ) );
+
+/**
+ * Gives a product a code that another one has. WooCommerce allows that for the translations of a product, for example.
+ */
+function same_code( int $product_id, string $key, string $code ): void {
+	update_post_meta( $product_id, $key, $code );
+	$GLOBALS['wpdb']->update( $GLOBALS['wpdb']->wc_product_meta_lookup, array( ltrim( $key, '_' ) => $code ), array( 'product_id' => $product_id ) );
+	do_action( 'ikes_fast_site_search_reindex', (int) ( wp_get_post_parent_id( $product_id ) ?: $product_id ) );
+	shop_request_ends();
+}
+
+/**
+ * Something that by its words alone comes before the product with this code.
+ */
+function a_part_for( string $code, string $name = 'Filter' ): int {
+	return a_product( "$name for $code", array( 'sku' => "$code-1", 'description' => "Fits the $code. Nothing else fits the $code." ) );
+}
+
+it( 'shows a book first when its ISBN is typed with other dashes', function ( string $isbn, string $typed ) {
+	$book     = a_product( 'Book', array( 'global_unique_id' => $isbn ) );
+	$workbook = a_part_for( $typed, 'Workbook' );
+
+	expect( products( $typed ) )->toBe( array( $book, $workbook ) );
+} )->with( array(
+	'typed with all of them'       => array( '0306406152', '0-306-40615-2' ),
+	'typed with one'               => array( '9780306406157', '978-0306406157' ),
+	'typed with one, kept with all' => array( '978-0-306-40615-7', '978-0306406157' ),
+) );
+
+it( 'shows the product with exactly this code first when another one has it that nobody finds', function ( Closure $make, string $key, string $code ) {
+	$other    = $make();
+	$polisher = a_product( 'Polisher' );
+	$filter   = a_part_for( $code );
+	same_code( $other, $key, $code );
+	same_code( $polisher, $key, $code );
+
+	expect( products( $code ) )->toBe( array( $polisher, $filter ) );
+} )->with( array(
+	'a draft'                        => fn () => a_product( 'Polisher', array( 'status' => 'draft' ) ),
+	'a hidden product'               => fn () => a_product( 'Polisher', array( 'catalog_visibility' => 'hidden' ) ),
+	'one in the trash'               => function () {
+		$id = a_product( 'Polisher' );
+		wp_trash_post( $id );
+		return $id;
+	},
+	'a variation that is turned off' => fn () => a_variable_product( 'Broom', array( 'Red' => array( 'status' => 'private' ), 'Blue' => array() ) )[1]['Red'],
+) )->with( array( 'a code' => array( '_sku', 'XK-900' ), 'a barcode' => array( '_global_unique_id', '4006381333931' ) ) );
+
+// In a shop with several languages each product is there once for each. A plugin for that gives every search only those of its own.
+it( 'shows the product with exactly this code first in every language', function () {
+	$english = array( a_product( 'Polisher' ), a_part_for( 'XK-900' ) );
+	$german  = array( a_product( 'Poliermaschine' ), a_part_for( 'XK-900', 'Ersatz' ) );
+	same_code( $english[0], '_sku', 'XK-900' );
+	same_code( $german[0], '_sku', 'XK-900' );
+
+	foreach ( array( $english, $german ) as $language ) {
+		$only = fn ( string $where ) => "$where AND {$GLOBALS['wpdb']->posts}.ID IN (" . implode( ',', $language ) . ')';
+		with_filter( 'posts_where', $only, fn () => expect( products( 'XK-900' ) )->toBe( $language ) );
+	}
+
+	expect( array_slice( products( 'XK-900' ), 0, 2 ) )->toEqualCanonicalizing( array( $english[0], $german[0] ) );
+} );
+
+it( 'shows the product with exactly this barcode first when something hidden has it as its code', function () {
+	a_product( 'Box', array( 'sku' => '4006381333931', 'status' => 'draft' ) );
+	$pen    = a_product( 'Pen', array( 'global_unique_id' => '4006381333931' ) );
+	$refill = a_part_for( '4006381333931' );
+
+	expect( products( '4006381333931' ) )->toBe( array( $pen, $refill ) );
+} );
+
+it( 'shows the book with exactly this ISBN first, however its dashes are typed', function ( string $isbn ) {
+	$typed    = str_replace( '-', '', $isbn );
+	$book     = a_product( 'Book', array( 'global_unique_id' => $isbn ) );
+	$workbook = a_part_for( $typed, 'Workbook' );
+
+	expect( products( $typed ) )->toBe( array( $book, $workbook ) );
+} )->with( array( '978-3-16-148410-0', '978-0-306-40615-7', '978-99921-58-10-4', '979-10-90636-07-1', '978-3161484100', '9783161484100', '0-306-40615-2', '3-598-21508-8' ) );
 
 /**
  * @param array<string, mixed> $settings Those of the block.
@@ -338,6 +520,14 @@ it( 'shows what the editor shows where an owner has chosen products by a word', 
 	'Products (Beta)'         => array( 'core/query', array( 'namespace' => 'woocommerce/product-query' ), array() ),
 	'Query Loop of WordPress' => array( 'core/query', array(), array() ),
 ) );
+
+it( 'does not show there what the owner has left out of the search', function () {
+	a_product( 'Gift Card' );
+	leave_out( a_product( 'Gift Box' ) );
+	open_page( array() );
+
+	expect( listed_by( 'woocommerce/product-collection', array(), array( 'search' => 'gift', 'isProductCollectionBlock' => true ) ) )->toBe( array( 'Gift Card' ) );
+} );
 
 it( 'does not change what a list of posts shows', function () {
 	a_post( 'Walnut Harvest', '' );

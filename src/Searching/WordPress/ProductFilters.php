@@ -2,6 +2,7 @@
 
 namespace IkesFastSiteSearchForWoocommerce\Searching\WordPress;
 
+use Closure;
 use WC_Query;
 use WP_Query;
 
@@ -19,8 +20,17 @@ final class ProductFilters {
 
 	private const string NEWER_BLOCKS = 'woocommerce/product-filters';
 
+	/** Marks the query of the page when it has the list. Copies of it have the mark as well. */
+	private const string HAS_LIST = 'ikes_fast_site_search_for_woocommerce_has_list';
+
 	/** What the visitor typed. */
 	private readonly string $words;
+
+	/** What was found, for all filters of this page. */
+	private readonly FoundProducts $products;
+
+	/** @var list<array{string, Closure, int, int}> What add_filter() got. */
+	private array $listeners = array();
 
 	/** @var list<int>|null The list of what was found that the page's query got. */
 	private ?array $narrowed = null;
@@ -30,8 +40,9 @@ final class ProductFilters {
 	 */
 	public function __construct(
 		private readonly WP_Query $page,
-		private readonly FoundProducts $products,
 	) {
+		$this->products = new FoundProducts();
+
 		// WordPress takes the slashes away in the same way, and decodes words from the path of an address. But it does so only
 		// when it searches.
 		$words       = (string) wp_unslash( $page->get( 's' ) );
@@ -40,24 +51,45 @@ final class ProductFilters {
 
 	public function boot(): void {
 		// A filter that a visitor chooses may only take products away. Without the list it can bring others: when few
-		// products have all of the words, a search also finds those that have some.
-		if ( array_diff_key( $_GET, array_flip( self::NO_FILTERS ) ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Only their names are looked at.
+		// products have all of the words, a search also finds those that have some. WordPress finds only those with all.
+		if ( array_diff_key( $_GET, array_flip( self::NO_FILTERS ) ) && $this->found_by_index() !== null ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Only their names are looked at.
 			$this->narrow();
 		}
 
-		add_filter( 'woocommerce_get_filtered_term_product_counts_query', $this->count_terms( ... ) );
-		add_filter( 'woocommerce_price_filter_sql', $this->count_prices( ... ) );
-		add_filter( 'query', $this->count_ratings( ... ) );
-		add_filter( 'pre_render_block', $this->prepare_newer_blocks( ... ), 10, 2 );
-		add_action( 'pre_get_posts', $this->count_for_newer_blocks( ... ), PHP_INT_MAX );
-		add_action( 'wp_enqueue_scripts', $this->tell_older_blocks( ... ) );
+		$this->listeners = array(
+			array( 'woocommerce_get_filtered_term_product_counts_query', $this->count_terms( ... ), 10, 1 ),
+			array( 'woocommerce_price_filter_sql', $this->count_prices( ... ), 10, 1 ),
+			array( 'query', $this->count_ratings( ... ), 10, 1 ),
+			array( 'pre_render_block', $this->prepare_newer_blocks( ... ), 10, 2 ),
+			array( 'wp_enqueue_scripts', $this->tell_older_blocks( ... ), 10, 1 ),
+		);
+
+		foreach ( $this->listeners as $listener ) {
+			add_filter( ...$listener );
+		}
+	}
+
+	/**
+	 * When the page is made for something else after all.
+	 */
+	public function stop(): void {
+		foreach ( $this->listeners as [ $hook, $listener, $priority ] ) {
+			remove_filter( $hook, $listener, $priority );
+		}
 	}
 
 	/**
 	 * @return list<int>|null See FoundProducts::all().
 	 */
-	private function found(): ?array {
+	private function found_by_index(): ?array {
 		return $this->products->all( $this->words, $this->page->get( 'orderby' ) === 'relevance', (array) $this->page->query );
+	}
+
+	/**
+	 * @return list<int>|null Null when Fast Site Search answers no searches.
+	 */
+	private function found(): ?array {
+		return $this->found_by_index() ?? $this->products->by_wordpress( $this->words, (array) $this->page->query );
 	}
 
 	/**
@@ -71,9 +103,16 @@ final class ProductFilters {
 	}
 
 	private function narrow(): void {
-		if ( $this->found() !== null ) {
-			$this->narrowed = $this->on_page();
-			$this->page->set( 'post__in', $this->narrowed );
+		if ( $this->found() === null ) {
+			return;
+		}
+
+		$on_page = $this->on_page();
+
+		if ( $this->products->fit_in_a_statement( $on_page ) ) {
+			$this->narrowed = $on_page;
+			$this->page->set( 'post__in', $on_page );
+			$this->page->set( self::HAS_LIST, true );
 		}
 	}
 
@@ -85,14 +124,14 @@ final class ProductFilters {
 	 * @return array<string, string>
 	 */
 	private function count_terms( array $query ): array {
-		$where = $query['where'];
+		$words = WC_Query::get_main_search_query_sql();
 
-		$query['where'] = $this->replace_words( $where, WC_Query::get_main_search_query_sql() );
-
-		if ( $query['where'] === $where && $this->found() !== null ) {
-			// The widget of brands doesn't look at the words at all.
-			$query['where'] .= " AND {$this->condition()}";
+		// The widget of brands doesn't look at the words at all.
+		if ( $words !== '' && ! str_contains( $query['where'], $words ) && $this->found() !== null ) {
+			$query['where'] .= " AND $words";
 		}
+
+		$query['where'] = $this->replace_words( $query['where'], $words, implode( ' ', array( 'where' => '' ) + $query ) );
 
 		return $query;
 	}
@@ -115,14 +154,19 @@ final class ProductFilters {
 	}
 
 	/**
+	 * Puts the list in their place. When the statement is too long for this host then, WooCommerce counts in its own way.
+	 *
 	 * @param string $words WooCommerce's conditions on the words.
+	 * @param string $rest  What else is in the statement.
 	 */
-	private function replace_words( string $sql, string $words ): string {
-		return $words !== '' && str_contains( $sql, $words ) && $this->found() !== null ? str_replace( $words, $this->condition(), $sql ) : $sql;
-	}
+	private function replace_words( string $sql, string $words, string $rest = '' ): string {
+		if ( $words === '' || ! str_contains( $sql, $words ) || $this->found() === null ) {
+			return $sql;
+		}
 
-	private function condition(): string {
-		return "{$GLOBALS['wpdb']->posts}.ID IN (" . implode( ',', $this->on_page() ) . ')';
+		$with_list = str_replace( $words, "{$GLOBALS['wpdb']->posts}.ID IN (" . implode( ',', $this->on_page() ) . ')', $sql );
+
+		return $this->products->is_taken( $with_list . $rest ) ? $with_list : $sql;
 	}
 
 	/**
@@ -140,9 +184,11 @@ final class ProductFilters {
 
 	/**
 	 * Their queries are copies of the page's, with the list. So they needn't search again.
+	 *
+	 * @param WP_Query $query Any other than the page's, before it runs.
 	 */
-	private function count_for_newer_blocks( WP_Query $query ): void {
-		if ( $this->narrowed === null || $query === $this->page || $query->get( 'post__in' ) !== $this->page->get( 'post__in' ) ) {
+	public function count_for_newer_blocks( WP_Query $query ): void {
+		if ( ! $query->get( self::HAS_LIST ) || $query->get( 's' ) !== $this->page->get( 's' ) || $query->get( 'post__in' ) !== $this->page->get( 'post__in' ) ) {
 			return;
 		}
 

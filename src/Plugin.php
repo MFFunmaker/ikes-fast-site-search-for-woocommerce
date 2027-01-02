@@ -139,7 +139,10 @@ final readonly class Plugin {
 
 	private function follow_changes(): void {
 		$changes      = self::once( fn () => new ProductChanges() );
-		$custom_field = static function ( mixed $post_id, mixed $key, bool $is_new, mixed $value ) use ( $changes ): void {
+		$custom_field = static function ( mixed $post_id, mixed $name, bool $is_new, mixed $value ) use ( $changes ): void {
+			// For most databases "_SKU" is the same name as "_sku", and WordPress tells the one that it was asked for.
+			$key = strtolower( (string) $name );
+
 			if ( in_array( $key, self::CUSTOM_FIELDS, true ) ) {
 				$changes()->custom_field( (int) $post_id, $key, $is_new ? '' : get_post_meta( (int) $post_id, $key, true ), $value );
 			}
@@ -147,7 +150,19 @@ final readonly class Plugin {
 
 		self::on( 'added_post_meta', static fn ( mixed $id, mixed $post_id, mixed $key, mixed $value ) => $custom_field( $post_id, $key, true, $value ) );
 		self::on( 'update_post_meta', static fn ( mixed $id, mixed $post_id, mixed $key, mixed $value ) => $custom_field( $post_id, $key, false, $value ) );
-		self::on( 'delete_post_meta', static fn ( mixed $ids, mixed $post_id, mixed $key ) => $custom_field( $post_id, $key, false, '' ) );
+		self::on(
+			'delete_post_meta',
+			static function ( mixed $ids, mixed $post_id, mixed $name ) use ( $changes, $custom_field ): void {
+				$key = strtolower( (string) $name );
+
+				if ( $post_id && count( (array) $ids ) === 1 ) {
+					$custom_field( $post_id, $key, false, '' );
+				} elseif ( in_array( $key, self::CUSTOM_FIELDS, true ) ) {
+					// These can be of very many posts, and WordPress tells only one or none.
+					$changes()->custom_fields_go( $key, array_map( intval( ... ), (array) $ids ) );
+				}
+			}
+		);
 
 		self::on(
 			'post_updated',
@@ -166,6 +181,7 @@ final readonly class Plugin {
 
 		self::on( 'added_term_relationship', $terms );
 		self::on( 'deleted_term_relationships', $terms );
+		self::on( 'woocommerce_attribute_updated', static fn ( int $id, array $after, string $old_slug ) => $changes()->attribute_slug( $old_slug, $after['attribute_name'] ) );
 
 		self::on(
 			'edit_terms',
@@ -199,6 +215,33 @@ final readonly class Plugin {
 			}
 		);
 		self::on(
+			'delete_comment',
+			static function ( mixed $id, WP_Comment $comment ) use ( $changes ): void {
+				// Its answers become reviews themselves then, and WordPress doesn't tell.
+				if ( self::is_review( $comment ) && get_comments(
+					array(
+						'parent' => $comment->comment_ID,
+						'status' => 'approve',
+						'count'  => true,
+					)
+				) ) {
+					$changes()->review_goes( (int) $comment->comment_post_ID );
+				}
+			}
+		);
+		self::on(
+			'wp_update_comment_data',
+			static function ( mixed $data, array $comment ) use ( $changes ): void {
+				// It may go to another product, or become an answer. After that, WordPress tells only what it is then.
+				$before = get_comment( (int) $comment['comment_ID'] );
+				$after  = is_array( $data ) ? new WP_Comment( (object) $data ) : $before;
+
+				if ( $before?->comment_approved === '1' && self::is_review( $before ) && ! ( self::is_review( $after ) && (int) $after->comment_post_ID === (int) $before->comment_post_ID ) ) {
+					$changes()->review_goes( (int) $before->comment_post_ID );
+				}
+			}
+		);
+		self::on(
 			'edit_comment',
 			static function ( int $id ) use ( $changes ): void {
 				$comment = get_comment( $id );
@@ -222,22 +265,31 @@ final readonly class Plugin {
 	}
 
 	private function answer_searches(): void {
-		$products  = self::once( fn () => new FoundProducts() );
-		$store_api = self::once(
-			function () use ( $products ): StoreApi {
-				$store_api = new StoreApi( $products() );
-				$store_api->boot();
-
-				return $store_api;
-			}
-		);
+		/** @var ProductFilters|null $filters Those of the page, if it shows what a search has found. */
+		$filters = null;
+		/** @var array<int, StoreApi|null> $requests Those that are being answered, one within the other. Null for what isn't ours. */
+		$requests = array();
 
 		// WooCommerce and others have put their conditions into the query by now.
 		add_action(
 			'pre_get_posts',
-			static function ( WP_Query $query ) use ( $products ): void {
-				if ( $query->is_main_query() && $query->get( 'wc_query' ) === 'product_query' && $query->get( 's' ) !== '' ) {
-					( new ProductFilters( $query, $products() ) )->boot();
+			static function ( WP_Query $query ) use ( &$filters, &$requests ): void {
+				if ( ! $query->is_main_query() ) {
+					$filters?->count_for_newer_blocks( $query );
+
+					$request = $requests ? end( $requests ) : null;
+					$request?->search( $query );
+
+					return;
+				}
+
+				// Another plugin can have the page made a second time, for other words or for something else.
+				$filters?->stop();
+				$filters = null;
+
+				if ( $query->get( 'wc_query' ) === 'product_query' && $query->get( 's' ) !== '' ) {
+					$filters = new ProductFilters( $query );
+					$filters->boot();
 				}
 			},
 			PHP_INT_MAX
@@ -247,13 +299,23 @@ final readonly class Plugin {
 
 		add_filter(
 			'rest_request_before_callbacks',
-			static function ( mixed $response, mixed $handler, WP_REST_Request $request ) use ( $store_api ): mixed {
+			static function ( mixed $response, mixed $handler, WP_REST_Request $request ) use ( &$requests ): mixed {
 				$name  = self::ROUTES[ $request->get_route() ] ?? null;
 				$words = $name === null ? null : $request[ $name ];
+				$words = is_string( $words ) && ! is_wp_error( $response ) ? trim( $words ) : '';
 
-				if ( is_string( $words ) && trim( $words ) !== '' && ! is_wp_error( $response ) ) {
-					$store_api()->prepare( $request, trim( $words ) );
-				}
+				$requests[ spl_object_id( $request ) ] = $words === '' ? null : StoreApi::for( $request, $words );
+
+				return $response;
+			},
+			10,
+			3
+		);
+
+		add_filter(
+			'rest_request_after_callbacks',
+			static function ( mixed $response, mixed $handler, WP_REST_Request $request ) use ( &$requests ): mixed {
+				unset( $requests[ spl_object_id( $request ) ] );
 
 				return $response;
 			},
@@ -363,17 +425,20 @@ final readonly class Plugin {
 	}
 
 	/**
-	 * Listens for a change. If something goes wrong then, the request that makes the change still goes on.
+	 * Listens for a change. If something goes wrong then, the request that makes the change still goes on. Some hooks are
+	 * filters, and get back what they gave.
 	 */
 	private static function on( string $hook, Closure $listener ): void {
-		add_action(
+		add_filter(
 			$hook,
-			static function ( mixed ...$args ) use ( $listener ): void {
+			static function ( mixed ...$args ) use ( $listener ): mixed {
 				try {
 					$listener( ...$args );
 				} catch ( Throwable $error ) {
 					wp_trigger_error( __CLASS__, $error->getMessage(), E_USER_WARNING );
 				}
+
+				return $args[0] ?? null;
 			},
 			10,
 			4

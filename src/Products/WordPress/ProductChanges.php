@@ -13,10 +13,16 @@ use WP_Post;
  * Fast Site Search reads a product by itself when WooCommerce saves it or one of its variations. But many imports and
  * tools write to the database without WooCommerce.
  */
-final readonly class ProductChanges {
+final class ProductChanges {
 
 	/** These are of products themselves, not only of their variations. Fast Site Search sees that a product's own code changes. */
 	private const array OF_PRODUCTS = array( '_global_unique_id', '_product_attributes' );
+
+	/**
+	 * @var array<int, array<string, string>> What the taxonomies of attributes are called that get another slug in this request, by
+	 *     site and by their old names.
+	 */
+	private array $renamed = array();
 
 	/**
 	 * @param mixed $before An empty text when it is new.
@@ -28,7 +34,7 @@ final readonly class ProductChanges {
 		$is_same = match ( $key ) {
 			// Visitors only see variations with a price. Which price that is doesn't matter here.
 			'_price'              => ( $text( $before ) === '' ) === ( $text( $after ) === '' ),
-			'_product_attributes' => ShownAttributes::of( $before, true )->says_the_same_as( ShownAttributes::of( $after, true ) ),
+			'_product_attributes' => $this->show_the_same( $before, $after ),
 			default               => $text( $before ) === $text( $after ),
 		};
 
@@ -39,6 +45,35 @@ final readonly class ProductChanges {
 		} elseif ( $post?->post_type === 'product' && in_array( $key, self::OF_PRODUCTS, true ) ) {
 			$this->read_again( $post_id );
 		}
+	}
+
+	private function show_the_same( mixed $before, mixed $after ): bool {
+		$renamed = $this->renamed[ get_current_blog_id() ] ?? array();
+
+		// Whether customers can choose between variations of this product would take a query. So it has to be the same either way.
+		foreach ( array( true, false ) as $has_variations ) {
+			if ( ! ShownAttributes::of( $before, $has_variations )->says_the_same_as( ShownAttributes::of( $after, $has_variations ), $renamed ) ) {
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	/**
+	 * Custom fields are about to be deleted, maybe those of all posts at once.
+	 *
+	 * @param list<int> $meta_ids
+	 */
+	public function custom_fields_go( string $key, array $meta_ids ): void {
+		$this->read_again( ProductTexts::with_custom_fields( $meta_ids, in_array( $key, self::OF_PRODUCTS, true ) ) );
+	}
+
+	/**
+	 * An attribute of the shop gets another slug. WooCommerce writes the data of all products that have it again after this.
+	 */
+	public function attribute_slug( string $before, string $after ): void {
+		$this->renamed[ get_current_blog_id() ][ "pa_$before" ] = "pa_$after";
 	}
 
 	/**
@@ -104,7 +139,9 @@ final readonly class ProductChanges {
 	 * @param int|list<int> $product_ids
 	 */
 	private function read_again( int|array $product_ids ): void {
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Fast Site Search documents it.
-		do_action( 'ikes_fast_site_search_reindex', $product_ids );
+		if ( $product_ids ) {
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Fast Site Search documents it.
+			do_action( 'ikes_fast_site_search_reindex', $product_ids );
+		}
 	}
 }

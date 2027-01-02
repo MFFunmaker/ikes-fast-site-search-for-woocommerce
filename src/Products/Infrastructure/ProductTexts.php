@@ -26,12 +26,40 @@ final readonly class ProductTexts {
 	/** So many characters of each. */
 	private const int REVIEW_LENGTH = 1000;
 
+	/** So many IDs fit into one statement. Some hosts throw it away when it has more than 16,384 bytes. */
+	private const int IDS_AT_ONCE = 1000;
+
 	/**
 	 * Whether this is an attribute of the shop without pages of its own. The others are public taxonomies, and Fast Site
 	 * Search reads those itself.
 	 */
 	public static function is_ours( string $taxonomy ): bool {
 		return wc_get_attribute( wc_attribute_taxonomy_id_by_name( $taxonomy ) )?->has_archives === false;
+	}
+
+	/**
+	 * @param list<int> $meta_ids       Custom fields with one of the names that the index has.
+	 * @param bool      $is_of_products Whether it also matters when products have them themselves, and not only their variations.
+	 *
+	 * @return list<int> The products whose texts they are.
+	 */
+	public static function with_custom_fields( array $meta_ids, bool $is_of_products ): array {
+		global $wpdb;
+
+		$products = array();
+
+		foreach ( array_chunk( $meta_ids, self::IDS_AT_ONCE ) as $some ) {
+			$rows = self::rows(
+				"SELECT DISTINCT IF( p.post_type = 'product', p.ID, p.post_parent ) AS id FROM %i m JOIN %i p ON p.ID = m.post_id
+				WHERE m.meta_id IN (" . self::marks( $some, '%d' ) . ") AND m.meta_value <> ''
+				AND ( ( p.post_type = 'product_variation' AND p.post_status = 'publish' ) OR ( p.post_type = 'product' AND %d ) )",
+				array( $wpdb->postmeta, $wpdb->posts, ...$some, (int) $is_of_products )
+			);
+
+			$products += array_column( $rows, 'id', 'id' );
+		}
+
+		return array_map( intval( ... ), array_values( $products ) );
 	}
 
 	/**
@@ -129,12 +157,13 @@ final readonly class ProductTexts {
 		global $wpdb;
 
 		$rows = self::rows(
-			'SELECT v.post_parent AS id, v.ID AS variation, m.meta_key AS name, m.meta_value AS text
+			'SELECT v.post_parent AS id, v.ID AS variation, m.meta_id, m.meta_key AS name, m.meta_value AS text
 			FROM %i v JOIN %i m ON m.post_id = v.ID
 			WHERE v.post_parent IN (' . self::marks( $product_ids, '%d' ) . ") AND v.post_type = 'product_variation' AND v.post_status = 'publish'
-			AND m.meta_key IN ('_price', '_sku', '_global_unique_id', '_variation_description') AND m.meta_value <> ''",
+			AND m.meta_key IN ('_price', '_sku', '_global_unique_id', '_variation_description')",
 			array( $wpdb->posts, $wpdb->postmeta, ...$product_ids )
 		);
+		$rows = self::first_of_each( $rows, 'variation' );
 
 		// One without a price is not for sale, and the shop doesn't show it.
 		$for_sale = array_column( wp_list_filter( $rows, array( 'name' => '_price' ) ), 'id', 'variation' );
@@ -152,19 +181,24 @@ final readonly class ProductTexts {
 		global $wpdb;
 
 		$rows  = self::rows(
-			'SELECT post_id AS id, meta_key AS name, meta_value AS text FROM %i
-			WHERE post_id IN (' . self::marks( $product_ids, '%d' ) . ") AND meta_key IN ('_global_unique_id', '_product_attributes') AND meta_value <> ''",
+			'SELECT post_id AS id, meta_id, meta_key AS name, meta_value AS text FROM %i
+			WHERE post_id IN (' . self::marks( $product_ids, '%d' ) . ") AND meta_key IN ('_global_unique_id', '_product_attributes')",
 			array( $wpdb->postmeta, ...$product_ids )
 		);
 		$shown = array();
 
-		foreach ( $rows as $row ) {
+		foreach ( self::first_of_each( $rows, 'id' ) as $row ) {
 			if ( $row->name === '_global_unique_id' ) {
 				yield array( $row->id, 'product_barcodes', $row->text );
+			}
+
+			if ( $row->name !== '_product_attributes' ) {
 				continue;
 			}
 
-			$attributes        = ShownAttributes::of( maybe_unserialize( $row->text ), isset( $with_variations[ $row->id ] ) );
+			// Attributes are lists of texts and numbers. An object among them would run code of its class.
+			$data              = @unserialize( trim( $row->text ), array( 'allowed_classes' => false ) ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize -- WooCommerce writes it so, and data that is broken says nothing.
+			$attributes        = ShownAttributes::of( $data, isset( $with_variations[ $row->id ] ) );
 			$shown[ $row->id ] = $attributes->taxonomies;
 
 			foreach ( $attributes->texts as $text ) {
@@ -172,22 +206,23 @@ final readonly class ProductTexts {
 			}
 		}
 
-		$taxonomies = array_values( array_filter( array_unique( array_merge( ...array_values( $shown ) ) ), self::is_ours( ... ) ) );
+		$ours = array_filter( array_unique( array_merge( ...array_values( $shown ) ) ), self::is_ours( ... ) );
 
-		if ( ! $taxonomies ) {
+		if ( ! $ours ) {
 			return;
 		}
 
+		// An import can leave hundreds of attributes, and their names would make the statement too long for some hosts.
 		$terms = self::rows(
 			'SELECT r.object_id AS id, x.taxonomy, t.name AS text FROM %i r
 			JOIN %i x ON x.term_taxonomy_id = r.term_taxonomy_id
 			JOIN %i t ON t.term_id = x.term_id
-			WHERE r.object_id IN (' . self::marks( $shown, '%d' ) . ') AND x.taxonomy IN (' . self::marks( $taxonomies, '%s' ) . ')',
-			array( $wpdb->term_relationships, $wpdb->term_taxonomy, $wpdb->terms, ...array_keys( $shown ), ...$taxonomies )
+			WHERE r.object_id IN (' . self::marks( $shown, '%d' ) . ') AND x.taxonomy LIKE %s',
+			array( $wpdb->term_relationships, $wpdb->term_taxonomy, $wpdb->terms, ...array_keys( $shown ), 'pa\\_%' )
 		);
 
 		foreach ( $terms as $row ) {
-			if ( in_array( $row->taxonomy, $shown[ $row->id ], true ) ) {
+			if ( in_array( $row->taxonomy, $ours, true ) && in_array( $row->taxonomy, $shown[ $row->id ], true ) ) {
 				yield array( $row->id, 'product_attributes', $row->text );
 			}
 		}
@@ -215,9 +250,34 @@ final readonly class ProductTexts {
 
 		$ids = explode( ',', implode( ',', array_column( $newest, 'ids' ) ) );
 
-		foreach ( self::rows( 'SELECT comment_post_ID AS id, LEFT( comment_content, %d ) AS text FROM %i WHERE comment_ID IN (' . self::marks( $ids, '%d' ) . ')', array( self::REVIEW_LENGTH, $wpdb->comments, ...$ids ) ) as $row ) {
-			yield array( $row->id, 'product_reviews', $row->text );
+		foreach ( array_chunk( $ids, self::IDS_AT_ONCE ) as $some ) {
+			foreach ( self::rows( 'SELECT comment_post_ID AS id, LEFT( comment_content, %d ) AS text FROM %i WHERE comment_ID IN (' . self::marks( $some, '%d' ) . ')', array( self::REVIEW_LENGTH, $wpdb->comments, ...$some ) ) as $row ) {
+				yield array( $row->id, 'product_reviews', $row->text );
+			}
 		}
+	}
+
+	/**
+	 * WordPress only gives the first custom field that a post has with exactly this name, and so that is the one that visitors see.
+	 * An import can leave several, and for most databases "_SKU" is the same name as "_sku".
+	 *
+	 * @param list<object{meta_id: string, name: string, text: string|null}> $rows
+	 * @param string                                                         $post What the ID of the post is called in them.
+	 *
+	 * @return list<object> The first of each, when there is something in it.
+	 */
+	private static function first_of_each( array $rows, string $post ): array {
+		$first = array();
+
+		foreach ( $rows as $row ) {
+			$key = "{$row->$post} $row->name";
+
+			if ( (int) $row->meta_id < (int) ( $first[ $key ]->meta_id ?? PHP_INT_MAX ) ) {
+				$first[ $key ] = $row;
+			}
+		}
+
+		return array_values( array_filter( $first, fn ( object $row ) => (string) $row->text !== '' ) );
 	}
 
 	/**
@@ -232,8 +292,17 @@ final readonly class ProductTexts {
 	private static function rows( string $sql, array $values ): array {
 		global $wpdb;
 
+		// When the host or another plugin throws the statement away, WordPress gives the rows of the one before. This is no row.
+		$none              = array( null );
+		$wpdb->last_result = $none;
+
 		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery, PluginCheck.Security.DirectDB.UnescapedDBParameter -- It is prepared here, and the index keeps what is read.
 		$rows = $wpdb->get_results( $wpdb->prepare( $sql, $values ) );
+
+		// A remark that somebody has added may be left of it. MariaDB finds nothing for that.
+		if ( $rows === $none || ( ! $rows && preg_match( '~^(?:\s|/\*.*?\*/)+$~s', (string) $wpdb->last_query ) ) ) {
+			throw new RuntimeException( "Ike's Fast Site Search for WooCommerce: another plugin or the host has kept a statement from the database" );
+		}
 
 		if ( $wpdb->last_error !== '' ) {
 			throw new RuntimeException( esc_html( "Ike's Fast Site Search for WooCommerce: $wpdb->last_error" ) );

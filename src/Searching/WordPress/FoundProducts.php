@@ -10,19 +10,28 @@ use WP_Query;
 final class FoundProducts {
 
 	/**
-	 * Marks the search of is_found(). It asks for no order, but another plugin can set one for every search. Without the
-	 * mark, code_first() would then search again and again.
+	 * Marks the search of found_in(), with the field where it looks. It asks for no order, but another plugin can set one for
+	 * every search. Without the mark, code_first() would then search again and again.
 	 */
-	private const string FOR_ONE_PRODUCT = 'ikes_fast_site_search_for_woocommerce_for_one_product';
+	private const string BY_CODE = 'ikes_fast_site_search_for_woocommerce_by_code';
 
 	/**
 	 * For a search whose order doesn't matter. Fast Site Search sorts by this when a search asks for no order. But many shops
 	 * add something to the order of every query, to show sold-out products last, and that breaks a statement without one.
 	 */
-	private const string ANY_ORDER = 'ID';
+	public const string ANY_ORDER = 'ID';
+
+	/** So many bytes a SELECT can have everywhere. Some hosts throw it away when it has more than 16,384, and something may still be added. */
+	private const int SHORT = 14_000;
+
+	/** So many of these a list leaves to the rest of the statement. */
+	private const int AROUND_LIST = 2_000;
 
 	/** @var array<string, list<int>|null> By search, because several filters of a page ask for the same. */
 	private array $found = array();
+
+	/** Whether the host takes long statements. Null until somebody has to know. */
+	private ?bool $takes_long_ones = null;
 
 	/**
 	 * What Fast Site Search finds.
@@ -39,16 +48,53 @@ final class FoundProducts {
 	}
 
 	/**
-	 * What WordPress finds on the pages of the shop, the best first.
+	 * What WordPress finds on the pages of the shop, where it answers a search itself: one with quotation marks or a minus.
 	 *
 	 * @param array<string, mixed> $more See all().
 	 *
-	 * @return list<int>
+	 * @return list<int>|null Null when Fast Site Search answers none at all.
 	 */
-	public function by_wordpress( string $words, array $more, bool $with_sold_out ): array {
-		$search = array( 'has_password' => false ) + self::search( $words, $with_sold_out ) + $more;
+	public function by_wordpress( string $words, array $more, bool $with_sold_out = false ): ?array {
+		$search = array(
+			'has_password' => false,
+			'orderby'      => self::ANY_ORDER,
+		) + self::search( $words, $with_sold_out ) + $more;
+		$key    = 'WordPress ' . self::key( $search );
 
-		return array_map( intval( ... ), ( new WP_Query() )->query( $search ) );
+		if ( ! array_key_exists( $key, $this->found ) ) {
+			$this->found[ $key ] = $this->is_answered( 'product' ) ? array_map( intval( ... ), ( new WP_Query() )->query( $search ) ) : null;
+		}
+
+		return $this->found[ $key ];
+	}
+
+	/**
+	 * Whether the database gets a SELECT with all of these products.
+	 *
+	 * @param list<int> $product_ids
+	 */
+	public function fit_in_a_statement( array $product_ids ): bool {
+		return $this->is_taken( implode( ',', $product_ids ), self::SHORT - self::AROUND_LIST );
+	}
+
+	/**
+	 * Whether the database gets this SELECT. Where it doesn't, WordPress gives the rows of the statement before, and a page
+	 * shows nothing or something else.
+	 */
+	public function is_taken( string $sql, int $short = self::SHORT ): bool {
+		return strlen( $sql ) <= $short || ( $this->takes_long_ones ??= self::takes_long_ones() );
+	}
+
+	private static function takes_long_ones(): bool {
+		global $wpdb;
+
+		// It is thrown away before WordPress forgets the rows of the statement before.
+		$wpdb->last_result = array();
+		$shows_errors      = $wpdb->suppress_errors();
+		$answer            = $wpdb->get_var( 'SELECT 1 /*' . str_repeat( ' ', 17000 ) . '*/' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- It reads nothing.
+		$wpdb->suppress_errors( $shows_errors );
+
+		return $answer === '1';
 	}
 
 	/**
@@ -68,36 +114,128 @@ final class FoundProducts {
 	public static function code_first( string $order, WP_Query $search ): string {
 		$code = trim( (string) $search->get( 's' ) );
 
-		if ( $order === '' || $code === '' || $search->get( self::FOR_ONE_PRODUCT ) || ! array_intersect( (array) $search->get( 'post_type' ), array( '', 'any', 'product' ) ) ) {
+		if ( $order === '' || $code === '' || $search->get( self::BY_CODE ) || ! array_intersect( (array) $search->get( 'post_type' ), array( '', 'any', 'product' ) ) ) {
 			return $order;
 		}
 
-		$id = (int) wc_get_product_id_by_sku( $code );
+		$products = self::found_by_code( $code, 'meta:_sku', 'product_variation_codes', self::with_code( 'sku', array( $code ) ) );
 
 		// All barcodes have at least eight digits, maybe with dashes, and some end with an X. Older versions of WooCommerce
 		// read a whole table to find one, so nothing else is looked up.
-		if ( ! $id && preg_match( '/^[\d-]{8,}X?$/i', $code ) ) {
-			$id = (int) wc_get_product_id_by_global_unique_id( $code );
+		if ( ! $products && preg_match( '/^[\d-]{8,}X?$/i', $code ) ) {
+			$products = self::found_by_code( $code, 'product_barcodes', 'product_barcodes', self::with_code( 'global_unique_id', self::barcodes( $code ) ) );
 		}
 
-		// A variation is shown by its product.
-		$product = $id && get_post_type( $id ) === 'product_variation' ? (int) wp_get_post_parent_id( $id ) : $id;
-
-		return $product && self::is_found( $product, $code ) ? "{$GLOBALS['wpdb']->posts}.ID = $product DESC, $order" : $order;
+		return $products ? "{$GLOBALS['wpdb']->posts}.ID IN (" . implode( ',', $products ) . ") DESC, $order" : $order;
 	}
 
 	/**
-	 * Whether visitors find this product by this code. Where they don't, nothing may change for the others either. That
-	 * would give away that there is such a code.
+	 * @param non-empty-list<string> $codes
+	 *
+	 * @return list<object{id: string, type: string}> The products with one of these codes, or with a variation that has it, and
+	 *     which of both it is. They can be several: a draft can have the code of another product, and in a shop with several
+	 *     languages each has its own product.
 	 */
-	private static function is_found( int $product, string $code ): bool {
-		$search = array(
-			self::FOR_ONE_PRODUCT => true,
-			'post__in'            => array( $product ),
-			'orderby'             => self::ANY_ORDER,
-		);
+	private static function with_code( string $column, array $codes ): array {
+		global $wpdb;
 
-		return (bool) ( new WP_Query() )->query( $search + self::search( $code, false ) );
+		// A variation is shown by its product, if it is turned on and for sale. ProductTexts::variations() has the same rule.
+		$sql = "SELECT DISTINCT IF( p.post_type = 'product', p.ID, p.post_parent ) AS id, p.post_type AS type FROM %i l JOIN %i p ON p.ID = l.product_id
+			WHERE l.%i IN (" . implode( ',', array_fill( 0, count( $codes ), '%s' ) ) . ") AND p.post_status <> 'trash' AND (
+				p.post_type = 'product' OR (
+					p.post_type = 'product_variation' AND p.post_status = 'publish'
+					AND EXISTS ( SELECT 1 FROM %i WHERE post_id = p.ID AND meta_key = '_price' AND meta_value <> '' )
+				)
+			) LIMIT 100";
+
+		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery, PluginCheck.Security.DirectDB.UnescapedDBParameter -- It is prepared here, and a search asks only once.
+		return $wpdb->get_results( $wpdb->prepare( $sql, array( $wpdb->wc_product_meta_lookup, $wpdb->posts, $column, ...$codes, $wpdb->postmeta ) ) );
+	}
+
+	/**
+	 * @return non-empty-list<string> What a shop can have written for this barcode. Many people type an ISBN without its dashes,
+	 *     or a shop has it without them, and where they are depends on the country and the publisher.
+	 */
+	private static function barcodes( string $typed ): array {
+		$written = array( $typed );
+		$isbn    = str_replace( '-', '', $typed );
+
+		if ( preg_match( '/^(97[89])?\d{9}[\dX]$/i', $isbn ) ) {
+			$prefix = strlen( $isbn ) === 13 ? substr( $isbn, 0, 3 ) . '-' : '';
+			$number = substr( $isbn, -10, 9 );
+			$check  = substr( $isbn, -1 );
+			array_push( $written, $isbn, $prefix . $number . $check );
+
+			foreach ( range( 1, 5 ) as $country ) {
+				foreach ( range( 2, 8 - $country ) as $publisher ) {
+					$written[] = $prefix . substr( $number, 0, $country ) . '-' . substr( $number, $country, $publisher ) . '-' . substr( $number, $country + $publisher ) . "-$check";
+				}
+			}
+		}
+
+		return $written;
+	}
+
+	/**
+	 * Those of these products that visitors find by this code. Where they don't, nothing may change for the others either. That
+	 * would give away that there is such a code.
+	 *
+	 * @param string                                 $of_products   The field of the index with the codes of products themselves.
+	 * @param string                                 $of_variations The one with those of their variations.
+	 * @param list<object{id: string, type: string}> $products      See with_code().
+	 *
+	 * @return list<int>
+	 */
+	private static function found_by_code( string $code, string $of_products, string $of_variations, array $products ): array {
+		$by_field = array();
+
+		foreach ( $products as $product ) {
+			$by_field[ $product->type === 'product' ? $of_products : $of_variations ][] = (int) $product->id;
+		}
+
+		$found = array();
+
+		foreach ( $by_field as $field => $product_ids ) {
+			array_push( $found, ...self::found_in( $field, $code, $product_ids ) );
+		}
+
+		return array_values( array_unique( $found ) );
+	}
+
+	/**
+	 * Looks only in this field. The name or the description of a product can have the same word, an owner can turn off one kind
+	 * of code, and for a product that only members may read the index has none.
+	 *
+	 * @param non-empty-list<int> $product_ids
+	 *
+	 * @return list<int> None when WordPress would have to answer. It knows nothing of codes.
+	 */
+	private static function found_in( string $field, string $code, array $product_ids ): array {
+		$search     = array(
+			self::BY_CODE => $field,
+			'post__in'    => $product_ids,
+			'orderby'     => self::ANY_ORDER,
+		);
+		$only_there = static function ( mixed $weights, WP_Query $query ) use ( $field ): mixed {
+			// Another plugin may search for something else while this one runs.
+			if ( $query->get( self::BY_CODE ) !== $field ) {
+				return $weights;
+			}
+
+			// As Fast Site Search reads them: a field can also be one of "meta:*" or of all.
+			$weights = (array) $weights;
+			$group   = strstr( $field, ':', true );
+
+			return array( $field => $weights[ $field ] ?? ( $group === false ? null : $weights[ "$group:*" ] ?? null ) ?? $weights['*'] ?? 0 );
+		};
+
+		add_filter( 'ikes_fast_site_search_weights', $only_there, PHP_INT_MAX, 2 );
+
+		try {
+			return self::ask_index( $search + self::search( $code, false ) ) ?? array();
+		} finally {
+			remove_filter( 'ikes_fast_site_search_weights', $only_there, PHP_INT_MAX );
+		}
 	}
 
 	/**
@@ -163,13 +301,20 @@ final class FoundProducts {
 	 * @return list<int>|null See ask_index().
 	 */
 	private function ask_once( array $search ): ?array {
-		$key = get_current_blog_id() . wp_json_encode( $search );
+		$key = self::key( $search );
 
 		if ( ! array_key_exists( $key, $this->found ) ) {
 			$this->found[ $key ] = self::ask_index( $search );
 		}
 
 		return $this->found[ $key ];
+	}
+
+	/**
+	 * @param array<string, mixed> $search
+	 */
+	private static function key( array $search ): string {
+		return get_current_blog_id() . wp_json_encode( $search );
 	}
 
 	/**
@@ -188,7 +333,15 @@ final class FoundProducts {
 
 			$is_answered = (bool) $answers;
 
-			return $is_answered && $finds;
+			if ( $is_answered && $finds ) {
+				return true;
+			}
+
+			// It doesn't run then. But another plugin would still look up all posts that a search by WordPress has to leave out.
+			$query->set( 's', '' );
+			$query->is_search = false;
+
+			return false;
 		};
 		// Then WordPress would search itself, which takes long and is of no use here.
 		$stop = static function ( mixed $posts, WP_Query $asked ) use ( $query, $finds, &$is_answered ): mixed {
