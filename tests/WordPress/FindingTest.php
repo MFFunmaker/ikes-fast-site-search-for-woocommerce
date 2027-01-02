@@ -215,6 +215,7 @@ it( 'shows the product with exactly this code before those that are named after 
 		return $id;
 	},
 	'the code of a variation'  => fn ( string $code ) => a_variable_product( 'Floor Polisher', array( 'Red' => array( 'sku' => $code ), 'Blue' => array() ) )[0],
+	'of a variation for free'  => fn ( string $code ) => a_variable_product( 'Floor Polisher', array( 'Red' => array( 'sku' => $code, 'regular_price' => '0' ), 'Blue' => array() ) )[0],
 ) )->with( array( 'PKR 450-A', 'pkr 450-a', 'only letters' => 'pkrda' ) );
 
 it( 'shows the product with exactly this code first where another plugin changes the order of every search', function ( Closure $change ) {
