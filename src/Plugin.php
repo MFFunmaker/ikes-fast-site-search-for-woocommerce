@@ -215,6 +215,21 @@ final readonly class Plugin {
 			}
 		);
 		self::on(
+			'delete_comment',
+			static function ( mixed $id, WP_Comment $comment ) use ( $changes ): void {
+				// Its answers become reviews themselves then, and WordPress doesn't tell.
+				if ( self::is_review( $comment ) && get_comments(
+					array(
+						'parent' => $comment->comment_ID,
+						'status' => 'approve',
+						'count'  => true,
+					)
+				) ) {
+					$changes()->review_goes( (int) $comment->comment_post_ID );
+				}
+			}
+		);
+		self::on(
 			'wp_update_comment_data',
 			static function ( mixed $data, array $comment ) use ( $changes ): void {
 				// It may go to another product, or become an answer. After that, WordPress tells only what it is then.

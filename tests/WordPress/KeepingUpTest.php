@@ -413,6 +413,20 @@ it( 'forgets a review that is gone', function ( Closure $remove ) {
 	'a note now'                   => fn ( int $id ) => wp_update_comment( array( 'comment_ID' => $id, 'comment_type' => 'note' ) ),
 ) );
 
+// WordPress gives an answer to the one above, and tells nobody. Then it counts as a review.
+it( 'follows an answer that becomes a review because what it answers is deleted', function () {
+	$lamp   = a_product( 'Lamp' );
+	$review = a_review( $lamp, 'Flickers.' );
+	a_review( $lamp, 'Luminous.', array( 'comment_parent' => $review ) );
+	wp_trash_comment( $review );
+	shop_request_ends();
+	expect( products( 'luminous' ) )->toBe( array() );
+
+	expect( read_again( fn () => wp_delete_comment( $review, true ) ) )->toBe( array( $lamp ) );
+	shop_request_ends();
+	expect( products( 'luminous' ) )->toBe( array( $lamp ) );
+} );
+
 it( 'follows a review to another product', function ( array $more ) {
 	$lamp   = a_product( 'Lamp' );
 	$chair  = a_product( 'Chair' );
