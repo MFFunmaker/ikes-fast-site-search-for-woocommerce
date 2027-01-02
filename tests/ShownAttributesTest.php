@@ -56,10 +56,19 @@ it( 'says when other data comes to the same words', function ( bool $same, array
 
 	return array(
 		'another place on the page'        => array( true, array( $material, $color ), array( kept_attribute( 'Material', 'Wool', array( 'position' => 3 ) ), $color ) ),
-		'another slug for the shop\'s one' => array( true, array( $color, $material ), array( $material, kept_attribute( 'pa_colour' ) ) ),
 		'another value'                    => array( false, array( $material ), array( kept_attribute( 'Material', 'Nylon' ) ) ),
 		'another name'                     => array( false, array( $material ), array( kept_attribute( 'Fabric', 'Wool' ) ) ),
 		'one more typed'                   => array( false, array( $color ), array( $color, $material ) ),
 		'one of the shop is hidden now'    => array( false, array( $color ), array( kept_attribute( 'pa_color', '', array( 'is_visible' => 0 ) ) ) ),
+		'another one of the shop'          => array( false, array( $color, $material ), array( kept_attribute( 'pa_fabric' ), $material ) ),
+		'one of the shop for another'      => array( false, array( $color, kept_attribute( 'pa_fabric', '', array( 'is_visible' => 0 ) ) ), array( kept_attribute( 'pa_color', '', array( 'is_visible' => 0 ) ), kept_attribute( 'pa_fabric' ) ) ),
 	);
+} );
+
+it( 'knows an attribute of the shop by its new name', function () {
+	$before = ShownAttributes::of( array( kept_attribute( 'pa_color' ), kept_attribute( 'pa_size' ) ), false );
+	$after  = ShownAttributes::of( array( kept_attribute( 'pa_size' ), kept_attribute( 'pa_colour' ) ), false );
+
+	expect( $before->says_the_same_as( $after, array( 'pa_color' => 'pa_colour' ) ) )->toBeTrue();
+	expect( $before->says_the_same_as( $after, array( 'pa_color' => 'pa_shade' ) ) )->toBeFalse();
 } );

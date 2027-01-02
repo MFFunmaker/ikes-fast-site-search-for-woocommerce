@@ -166,6 +166,7 @@ final readonly class Plugin {
 
 		self::on( 'added_term_relationship', $terms );
 		self::on( 'deleted_term_relationships', $terms );
+		self::on( 'woocommerce_attribute_updated', static fn ( int $id, array $after, string $old_slug ) => $changes()->attribute_slug( $old_slug, $after['attribute_name'] ) );
 
 		self::on(
 			'edit_terms',

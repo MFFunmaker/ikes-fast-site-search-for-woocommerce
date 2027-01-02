@@ -47,13 +47,13 @@ final readonly class ShownAttributes {
 	}
 
 	/**
-	 * Whether it comes to the same words as other data of the product.
+	 * Whether it comes to the same words as newer data of the product. When a product gets or loses terms, WordPress tells.
 	 *
-	 * When an attribute of the shop gets another slug, WooCommerce writes the data of all products that have it again. The
-	 * taxonomy is called something else then, but its terms are the same. When a product gets or loses terms, WordPress
-	 * tells.
+	 * @param array<string, string> $renamed What taxonomies are called from now on, by their old names. Their terms are the same.
 	 */
-	public function says_the_same_as( self $other ): bool {
-		return $this->texts === $other->texts && count( $this->taxonomies ) === count( $other->taxonomies );
+	public function says_the_same_as( self $newer, array $renamed = array() ): bool {
+		$taxonomies = array_map( fn ( string $taxonomy ) => $renamed[ $taxonomy ] ?? $taxonomy, $this->taxonomies );
+
+		return $this->texts === $newer->texts && ! array_diff( $taxonomies, $newer->taxonomies ) && ! array_diff( $newer->taxonomies, $taxonomies );
 	}
 }

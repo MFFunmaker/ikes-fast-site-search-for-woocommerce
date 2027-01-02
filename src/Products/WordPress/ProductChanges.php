@@ -13,10 +13,13 @@ use WP_Post;
  * Fast Site Search reads a product by itself when WooCommerce saves it or one of its variations. But many imports and
  * tools write to the database without WooCommerce.
  */
-final readonly class ProductChanges {
+final class ProductChanges {
 
 	/** These are of products themselves, not only of their variations. Fast Site Search sees that a product's own code changes. */
 	private const array OF_PRODUCTS = array( '_global_unique_id', '_product_attributes' );
+
+	/** @var array<string, string> What the taxonomies of attributes are called that get another slug in this request, by their old names. */
+	private array $renamed = array();
 
 	/**
 	 * @param mixed $before An empty text when it is new.
@@ -28,7 +31,7 @@ final readonly class ProductChanges {
 		$is_same = match ( $key ) {
 			// Visitors only see variations with a price. Which price that is doesn't matter here.
 			'_price'              => ( $text( $before ) === '' ) === ( $text( $after ) === '' ),
-			'_product_attributes' => ShownAttributes::of( $before, true )->says_the_same_as( ShownAttributes::of( $after, true ) ),
+			'_product_attributes' => ShownAttributes::of( $before, true )->says_the_same_as( ShownAttributes::of( $after, true ), $this->renamed ),
 			default               => $text( $before ) === $text( $after ),
 		};
 
@@ -39,6 +42,13 @@ final readonly class ProductChanges {
 		} elseif ( $post?->post_type === 'product' && in_array( $key, self::OF_PRODUCTS, true ) ) {
 			$this->read_again( $post_id );
 		}
+	}
+
+	/**
+	 * An attribute of the shop gets another slug. WooCommerce writes the data of all products that have it again after this.
+	 */
+	public function attribute_slug( string $before, string $after ): void {
+		$this->renamed[ "pa_$before" ] = "pa_$after";
 	}
 
 	/**

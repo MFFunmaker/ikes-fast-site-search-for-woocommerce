@@ -96,6 +96,22 @@ it( 'follows a new variation', function () {
 	expect( products( 'mosaic' ) )->toBe( array( $shirt ) );
 } );
 
+it( 'follows which attributes of the shop a product shows', function () {
+	$color = attributes( array( 'pa_color' => array( 'Crimson' ) ) )[0];
+	wc_create_attribute( array( 'name' => 'Fabric', 'slug' => 'fabric' ) );
+	new_shop_request();
+	$fabric = attributes( array( 'pa_fabric' => array( 'Velvet' ) ) )[0];
+	$fabric->set_visible( false );
+	$lamp = a_product( 'Lamp', array(), array( $color, $fabric ) );
+	expect( products( 'crimson' ) )->toBe( array( $lamp ) )->and( products( 'velvet' ) )->toBe( array() );
+
+	// The one is hidden and the other is shown. The product has the same terms as before.
+	$swapped = array_map( fn ( array $attribute ) => array( 'is_visible' => 1 - $attribute['is_visible'] ) + $attribute, get_post_meta( $lamp, '_product_attributes', true ) );
+	expect( read_again( fn () => update_post_meta( $lamp, '_product_attributes', $swapped ) ) )->toBe( array( $lamp ) );
+	shop_request_ends();
+	expect( products( 'crimson' ) )->toBe( array() )->and( products( 'velvet' ) )->toBe( array( $lamp ) );
+} );
+
 it( 'follows a product that something else writes to the database', function ( Closure $change, string $words, bool $is_found ) {
 	$lamp = a_product( 'Lamp', array( 'global_unique_id' => '4006381333931' ), array( 'Material' => array( 'Brass' ), 'pa_color' => array( 'Crimson' ) ) );
 	a_term( 'Teal', 'pa_color' );
