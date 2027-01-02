@@ -43,6 +43,9 @@ final class StoreApi {
 	/** Whether to give the best first. Otherwise the request says how to sort them, or nobody sees them. */
 	private bool $best_first = false;
 
+	/** Whether the products are only counted. */
+	private bool $counts = false;
+
 	public function __construct(
 		private readonly FoundProducts $products,
 	) {}
@@ -104,6 +107,7 @@ final class StoreApi {
 		}
 
 		$this->best_first = $best_first && ! $counts;
+		$this->counts     = $counts;
 		$this->asked      = $asked;
 		$this->words      = $words;
 	}
@@ -144,6 +148,9 @@ final class StoreApi {
 			// Without an order, WordPress gives the best first when there is a word to look for. Asked for "relevance", it writes
 			// a broken statement when all words are excluded.
 			$query->set( 'orderby', '' );
+		} elseif ( $this->counts ) {
+			// For an order, Fast Site Search would write its list into the statement a second time.
+			$query->set( 'orderby', 'none' );
 		}
 	}
 }

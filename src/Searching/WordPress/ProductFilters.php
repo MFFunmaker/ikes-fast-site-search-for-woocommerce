@@ -61,13 +61,19 @@ final class ProductFilters {
 	}
 
 	/**
-	 * @return list<int>|null Null when Fast Site Search answers no searches, and when these are too many for a statement on this
-	 *     host. Then WooCommerce counts in its own way.
+	 * @return list<int>|null Null when Fast Site Search answers no searches.
 	 */
 	private function found(): ?array {
-		$found = $this->found_by_index() ?? $this->products->by_wordpress( $this->words, (array) $this->page->query );
+		return $this->found_by_index() ?? $this->products->by_wordpress( $this->words, (array) $this->page->query );
+	}
 
-		return $found !== null && $this->products->fit_in_a_statement( $found ) ? $found : null;
+	/**
+	 * Whether to put the list into the statements. When it is too long for this host, WooCommerce counts in its own way.
+	 */
+	private function has_list(): bool {
+		$found = $this->found();
+
+		return $found !== null && $this->products->fit_in_a_statement( $found );
 	}
 
 	/**
@@ -81,7 +87,7 @@ final class ProductFilters {
 	}
 
 	private function narrow(): void {
-		if ( $this->found() !== null ) {
+		if ( $this->has_list() ) {
 			$this->narrowed = $this->on_page();
 			$this->page->set( 'post__in', $this->narrowed );
 		}
@@ -95,14 +101,14 @@ final class ProductFilters {
 	 * @return array<string, string>
 	 */
 	private function count_terms( array $query ): array {
-		$where = $query['where'];
+		$words = WC_Query::get_main_search_query_sql();
 
-		$query['where'] = $this->replace_words( $where, WC_Query::get_main_search_query_sql() );
-
-		if ( $query['where'] === $where && $this->found() !== null ) {
-			// The widget of brands doesn't look at the words at all.
-			$query['where'] .= " AND {$this->condition()}";
+		// The widget of brands doesn't look at the words at all.
+		if ( $words !== '' && ! str_contains( $query['where'], $words ) && $this->found() !== null ) {
+			$query['where'] .= " AND $words";
 		}
+
+		$query['where'] = $this->replace_words( $query['where'], $words );
 
 		return $query;
 	}
@@ -128,11 +134,9 @@ final class ProductFilters {
 	 * @param string $words WooCommerce's conditions on the words.
 	 */
 	private function replace_words( string $sql, string $words ): string {
-		return $words !== '' && str_contains( $sql, $words ) && $this->found() !== null ? str_replace( $words, $this->condition(), $sql ) : $sql;
-	}
-
-	private function condition(): string {
-		return "{$GLOBALS['wpdb']->posts}.ID IN (" . implode( ',', $this->on_page() ) . ')';
+		return $words !== '' && str_contains( $sql, $words ) && $this->has_list()
+			? str_replace( $words, "{$GLOBALS['wpdb']->posts}.ID IN (" . implode( ',', $this->on_page() ) . ')', $sql )
+			: $sql;
 	}
 
 	/**

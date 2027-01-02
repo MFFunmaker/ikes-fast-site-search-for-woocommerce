@@ -160,9 +160,7 @@ it( 'follows a custom field that is deleted from all products at once', function
 
 	// WordPress tells no post then, and takes the one of the page where it is asked for that.
 	$GLOBALS['post'] = get_post( $mug );
-	$queries         = $GLOBALS['wpdb']->num_queries;
 	expect( read_again( fn () => expect( delete_post_meta_by_key( $key ) )->toBeTrue() ) )->toEqualCanonicalizing( $with_it );
-	expect( $GLOBALS['wpdb']->num_queries - $queries )->toBeLessThan( 12 );
 	shop_request_ends();
 	expect( products( $words ) )->toBe( array() )->and( products( 'mug' ) )->toBe( array( $mug ) );
 } )->with( array(

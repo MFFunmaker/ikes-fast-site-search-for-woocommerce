@@ -381,7 +381,7 @@ it( 'filters and counts very many products where the host throws long statements
 	[ , $thrown_away ] = without_long_selects(
 		function () use ( $words ) {
 			expect( results_page( $words )->found_posts )->toBe( 3072 );
-			expect( widgets() )->toMatchArray( array( 'colors' => 'Blue (2048) Red (2048)', 'ratings' => '5 (1024) 4 (2048)', 'prices' => '20-40' ) );
+			expect( widgets() )->toBe( array( 'colors' => 'Blue (2048) Red (2048)', 'brands' => 'Acme (2048) Birchwood (1024)', 'ratings' => '5 (1024) 4 (2048)', 'prices' => '20-40' ) );
 
 			$page = results_page( $words, array( 'filter_color' => 'red' ) );
 			expect( $page->found_posts )->toBe( 2048 );
@@ -460,7 +460,8 @@ it( 'counts what WordPress has found', function ( string $words, Closure $keep_b
 it( 'counts what WordPress has found where a visitor only says what it should not be', function () {
 	furniture();
 
-	expect( results_page( '-oak' )->found_posts )->toBe( 3 );
+	// Sorted by relevance, WordPress itself writes a broken statement for this.
+	expect( results_page( '-oak', array( 'orderby' => 'date' ) )->found_posts )->toBe( 3 );
 	expect( widgets() )->toBe( array( 'colors' => 'Blue (2) Red (2)', 'brands' => 'Acme (2) Birchwood (1)', 'ratings' => '5 (1) 4 (2)', 'prices' => '20-40' ) );
 } );
 
