@@ -435,13 +435,7 @@ it( 'counts what WordPress has found', function ( string $words, Closure $keep_b
 	'one that the owner has left out'  => function ( Closure $make ) {
 		$id = $make();
 		shop_request_ends();
-		wp_set_current_user( 1 );
-		$request = new WP_REST_Request( 'POST', "/wp/v2/product/$id" );
-		$request->set_body_params( array( 'ikes_fast_site_search_left_out' => true ) );
-		$is_left_out = rest_do_request( $request )->get_data()['ikes_fast_site_search_left_out'] ?? null;
-		wp_set_current_user( 0 );
-		expect( $is_left_out )->toBeTrue();
-		shop_request_ends();
+		leave_out( $id );
 	},
 	'one that only members may read'   => function ( Closure $make ) {
 		with_filter(

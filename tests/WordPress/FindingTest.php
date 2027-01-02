@@ -465,6 +465,14 @@ it( 'shows what the editor shows where an owner has chosen products by a word', 
 	'Query Loop of WordPress' => array( 'core/query', array(), array() ),
 ) );
 
+it( 'does not show there what the owner has left out of the search', function () {
+	a_product( 'Gift Card' );
+	leave_out( a_product( 'Gift Box' ) );
+	open_page( array() );
+
+	expect( listed_by( 'woocommerce/product-collection', array(), array( 'search' => 'gift', 'isProductCollectionBlock' => true ) ) )->toBe( array( 'Gift Card' ) );
+} );
+
 it( 'does not change what a list of posts shows', function () {
 	a_post( 'Walnut Harvest', '' );
 	open_page( array() );

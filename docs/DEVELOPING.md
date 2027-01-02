@@ -61,7 +61,7 @@ Two rules keep a site safe and fast:
 ## How it works
 
 **What is in the index.** Fast Site Search gives the IDs of up to 500 posts. `ProductTexts` reads 50 of them at a time with at
-most six queries, because a product can have hundreds of variations. It takes only what visitors see: no variation that is
+most eight queries, because a product can have hundreds of variations. It takes only what visitors see: no variation that is
 turned off or has no price, no attribute that the page of the product doesn't show, no review that is held. Hidden products
 are left out completely. Attributes with archive pages are public taxonomies, which Fast Site Search reads itself. It does so
 whether the page of the product shows them or not, because their own pages do.
@@ -102,7 +102,8 @@ where WordPress would find hidden products by a "phrase".
 **What WordPress goes on answering.** Products that are hidden from searches are not in the index. So WordPress answers where
 they have to be found: in `/wc/v3/products` for apps that manage the shop, in `/wp/v2/product` for whoever edits, in
 WooCommerce's tool for the AI assistant of an owner, and in blocks for which an owner has chosen products by a keyword, because
-visitors have to see what the editor shows.
+visitors have to see what the editor shows. Only what the owner has left out of the search is missing for them there. Fast Site
+Search sees to that itself.
 
 **Exact codes.** When the typed words are exactly the code or the barcode of a product or a variation, that product gets the
 first place in WordPress's own `ORDER BY`, and the others follow as WordPress sorts them. That is one look-up in WooCommerce's

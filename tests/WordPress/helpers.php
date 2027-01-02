@@ -223,6 +223,20 @@ function a_review( int $product_id, string $text, array $more = array() ): int {
 }
 
 /**
+ * Leaves a product out of the search, as its owner does with the checkbox in the editor.
+ */
+function leave_out( int $product_id ): void {
+	$user = get_current_user_id();
+	wp_set_current_user( 1 );
+	$request = new WP_REST_Request( 'POST', "/wp/v2/product/$product_id" );
+	$request->set_body_params( array( 'ikes_fast_site_search_left_out' => true ) );
+	$is_left_out = rest_do_request( $request )->get_data()['ikes_fast_site_search_left_out'] ?? null;
+	wp_set_current_user( $user );
+	expect( $is_left_out )->toBeTrue();
+	shop_request_ends();
+}
+
+/**
  * Copies products as they are in the database, which takes a second for thousands. They are in the index after this.
  *
  * @param non-empty-list<int> $ids   The newest posts of the shop, one after the other.

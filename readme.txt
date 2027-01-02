@@ -34,7 +34,7 @@ Everything stays in your own database. The plugin sends nothing anywhere.
 * A product is also found by the SKU or the description of a variation that is sold out, even where your shop hides what is sold out.
 * Apps that manage your shop, and the searches in the admin, go on finding hidden products.
 * When an app asks the Store API for variations, or for one exact SKU, WooCommerce answers as before. It also gives hidden products then.
-* Where you have chosen products for a page by a keyword, in the settings of a block, visitors go on seeing what the editor shows.
+* Where you have chosen products for a page by a keyword, in the settings of a block, visitors go on seeing what the editor shows. Only products that you have left out of the search are missing there.
 * Searches for a "quoted phrase" and with an -excluded word are answered by WordPress, which doesn't know the new places.
 
 = For developers =
