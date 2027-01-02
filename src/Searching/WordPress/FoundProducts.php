@@ -42,16 +42,24 @@ final class FoundProducts {
 	}
 
 	/**
-	 * What WordPress finds on the pages of the shop, the best first.
+	 * What WordPress finds on the pages of the shop, where it answers a search itself: one with quotation marks or a minus.
 	 *
 	 * @param array<string, mixed> $more See all().
 	 *
-	 * @return list<int>
+	 * @return list<int>|null Null when Fast Site Search answers none at all.
 	 */
-	public function by_wordpress( string $words, array $more, bool $with_sold_out ): array {
-		$search = array( 'has_password' => false ) + self::search( $words, $with_sold_out ) + $more;
+	public function by_wordpress( string $words, array $more, bool $with_sold_out = false ): ?array {
+		$search = array(
+			'has_password' => false,
+			'orderby'      => self::ANY_ORDER,
+		) + self::search( $words, $with_sold_out ) + $more;
+		$key    = 'WordPress ' . self::key( $search );
 
-		return array_map( intval( ... ), ( new WP_Query() )->query( $search ) );
+		if ( ! array_key_exists( $key, $this->found ) ) {
+			$this->found[ $key ] = $this->is_answered( 'product' ) ? array_map( intval( ... ), ( new WP_Query() )->query( $search ) ) : null;
+		}
+
+		return $this->found[ $key ];
 	}
 
 	/**
@@ -176,13 +184,20 @@ final class FoundProducts {
 	 * @return list<int>|null See ask_index().
 	 */
 	private function ask_once( array $search ): ?array {
-		$key = get_current_blog_id() . wp_json_encode( $search );
+		$key = self::key( $search );
 
 		if ( ! array_key_exists( $key, $this->found ) ) {
 			$this->found[ $key ] = self::ask_index( $search );
 		}
 
 		return $this->found[ $key ];
+	}
+
+	/**
+	 * @param array<string, mixed> $search
+	 */
+	private static function key( array $search ): string {
+		return get_current_blog_id() . wp_json_encode( $search );
 	}
 
 	/**

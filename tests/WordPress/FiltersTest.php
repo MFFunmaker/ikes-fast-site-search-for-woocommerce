@@ -372,12 +372,12 @@ it( 'filters and counts very many products without taking much memory', function
 	'by price'       => array( array( 'orderby' => 'price' ) ),
 ) );
 
-it( 'changes nothing about a search that Fast Site Search does not answer', function ( string $words, array $address, bool $answers = true ) {
+it( 'changes nothing where Fast Site Search is turned off', function ( string $words, array $address ) {
 	furniture();
 	$address = array( 's' => $words, 'post_type' => 'product' ) + $address;
 	$look    = fn ( WP_Query $page ) => array( $page->found_posts, widgets(), blocks() );
 
-	with_filter( 'ikes_fast_site_search_answers', fn ( bool $is_answered ) => $is_answered && $answers, function () use ( $address, $look ) {
+	with_filter( 'ikes_fast_site_search_answers', '__return_false', function () use ( $address, $look ) {
 		$without = $look( open_page( $address, with_this_plugin: false ) );
 
 		expect( $without[0] )->toBeGreaterThan( 0 );
@@ -385,12 +385,68 @@ it( 'changes nothing about a search that Fast Site Search does not answer', func
 		expect( $look( open_page( $address ) ) )->toBe( $without );
 	} );
 } )->with( array(
-	'a phrase'                            => array( '"Walnut Chair"', array() ),
-	'a phrase with a filter'              => array( '"Walnut Chair"', array( 'filter_color' => 'blue' ) ),
-	'without a word'                      => array( 'walnut -shelf', array() ),
-	'where it is turned off'              => array( 'walnut', array(), false ),
-	'where it is turned off, with filter' => array( 'walnut', array( 'filter_color' => 'blue' ), false ),
+	'a word'                 => array( 'walnut', array() ),
+	'a word with a filter'   => array( 'walnut', array( 'filter_color' => 'blue' ) ),
+	'a phrase'               => array( '"Walnut Chair"', array() ),
+	'a phrase with a filter' => array( '"Walnut Chair"', array( 'filter_color' => 'blue' ) ),
+	'without a word'         => array( 'walnut -shelf', array() ),
 ) );
+
+// WordPress answers these itself. The page shows neither the products that the owner has left out nor what only members may read.
+it( 'counts what WordPress has found', function ( string $words, Closure $keep_back, array $order ) {
+	furniture();
+	$keep_back( fn () => furnishing( 'Stool', array( 'Green' ), 'Birchwood', 900, 1, array( 'description' => 'As good as a walnut chair.' ) ) );
+	$chairs = array( 'colors' => 'Blue (2) Red (2)', 'brands' => 'Acme (2) Birchwood (1)', 'ratings' => '5 (1) 4 (2)', 'prices' => '20-40' );
+
+	expect( results_page( $words, $order )->found_posts )->toBe( 3 );
+	expect( widgets() )->toBe( $chairs );
+	expect( blocks() )->toMatchArray( $chairs );
+	expect( older_blocks() )->toBe( array_diff_key( $chairs, array( 'brands' => '' ) ) );
+
+	// The chairs are all that this category has.
+	open_page( array( 'product_cat' => 'seating', 'filter_color' => 'red' ) + $order );
+	$red = widgets();
+	expect( results_page( $words, array( 'filter_color' => 'red' ) + $order )->found_posts )->toBe( 2 );
+	expect( widgets() )->toBe( $red );
+	expect( results_page( $words, array( 'filter_color' => 'green' ) + $order )->found_posts )->toBe( 0 );
+} )->with( array( 'a phrase' => '"walnut chair"', 'without a word' => 'walnut -shelf' ) )->with( array(
+	'one that the owner has left out'  => function ( Closure $make ) {
+		$id = $make();
+		shop_request_ends();
+		wp_set_current_user( 1 );
+		$request = new WP_REST_Request( 'POST', "/wp/v2/product/$id" );
+		$request->set_body_params( array( 'ikes_fast_site_search_left_out' => true ) );
+		$is_left_out = rest_do_request( $request )->get_data()['ikes_fast_site_search_left_out'] ?? null;
+		wp_set_current_user( 0 );
+		expect( $is_left_out )->toBeTrue();
+		shop_request_ends();
+	},
+	'one that only members may read'   => function ( Closure $make ) {
+		with_filter(
+			'ikes_fast_site_search_members_only',
+			fn ( array $members_only, array $post_ids ) => array( ...$members_only, ...array_filter( $post_ids, fn ( int $id ) => get_the_title( $id ) === 'Stool' ) ),
+			function () use ( $make ) {
+				$make();
+				shop_request_ends();
+			}
+		);
+	},
+	'one that another plugin hides'    => fn ( Closure $make ) => with_filter(
+		'ikes_fast_site_search_post_ids',
+		fn ( array $post_ids ) => array_filter( $post_ids, fn ( int $id ) => get_the_title( $id ) !== 'Stool' ),
+		function () use ( $make ) {
+			$make();
+			shop_request_ends();
+		}
+	),
+) )->with( array( 'the best first' => array( array() ), 'by price' => array( array( 'orderby' => 'price' ) ) ) );
+
+it( 'counts what WordPress has found where a visitor only says what it should not be', function () {
+	furniture();
+
+	expect( results_page( '-oak' )->found_posts )->toBe( 3 );
+	expect( widgets() )->toBe( array( 'colors' => 'Blue (2) Red (2)', 'brands' => 'Acme (2) Birchwood (1)', 'ratings' => '5 (1) 4 (2)', 'prices' => '20-40' ) );
+} );
 
 it( 'searches once for all filters of a page', function ( string $words, array $chosen, int $before ) {
 	furniture();
@@ -416,6 +472,23 @@ it( 'searches once for all filters of a page', function ( string $words, array $
 	'one is chosen, with an apostrophe' => array( "walnt 'chair'", array( 'rating_filter' => '4,5' ), 2 ),
 	'one is chosen, with a backslash'   => array( 'walnt\chair', array( 'rating_filter' => '4,5' ), 2 ),
 ) );
+
+// Each of these searches reads the texts of all products.
+it( 'has WordPress search once for all filters of a page', function () {
+	furniture();
+	results_page( '"walnut chair"' );
+	$searches = 0;
+	$count    = function ( string $sql ) use ( &$searches ): string {
+		$searches += (int) str_contains( $sql, 'post_content LIKE' );
+		return $sql;
+	};
+
+	with_filter( 'query', $count, function () {
+		expect( widgets()['prices'] )->toBe( '20-40' );
+		expect( blocks()['prices'] )->toBe( '20-40' );
+	} );
+	expect( $searches )->toBe( 1 );
+} );
 
 it( 'lets the older blocks count what the page has found', function ( array $address, string $prices ) {
 	list( $chairs ) = furniture();

@@ -40,8 +40,8 @@ final class ProductFilters {
 
 	public function boot(): void {
 		// A filter that a visitor chooses may only take products away. Without the list it can bring others: when few
-		// products have all of the words, a search also finds those that have some.
-		if ( array_diff_key( $_GET, array_flip( self::NO_FILTERS ) ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Only their names are looked at.
+		// products have all of the words, a search also finds those that have some. WordPress finds only those with all.
+		if ( array_diff_key( $_GET, array_flip( self::NO_FILTERS ) ) && $this->found_by_index() !== null ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Only their names are looked at.
 			$this->narrow();
 		}
 
@@ -56,8 +56,15 @@ final class ProductFilters {
 	/**
 	 * @return list<int>|null See FoundProducts::all().
 	 */
-	private function found(): ?array {
+	private function found_by_index(): ?array {
 		return $this->products->all( $this->words, $this->page->get( 'orderby' ) === 'relevance', (array) $this->page->query );
+	}
+
+	/**
+	 * @return list<int>|null Null when Fast Site Search answers no searches.
+	 */
+	private function found(): ?array {
+		return $this->found_by_index() ?? $this->products->by_wordpress( $this->words, (array) $this->page->query );
 	}
 
 	/**
