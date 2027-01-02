@@ -256,19 +256,32 @@ final readonly class Plugin {
 	}
 
 	private function answer_searches(): void {
+		/** @var ProductFilters|null $filters Those of the page, if it shows what a search has found. */
+		$filters = null;
 		/** @var array<int, StoreApi|null> $requests Those that are being answered, one within the other. Null for what isn't ours. */
 		$requests = array();
 
 		// WooCommerce and others have put their conditions into the query by now.
 		add_action(
 			'pre_get_posts',
-			static function ( WP_Query $query ) use ( &$requests ): void {
-				if ( $query->is_main_query() && $query->get( 'wc_query' ) === 'product_query' && $query->get( 's' ) !== '' ) {
-					( new ProductFilters( $query, new FoundProducts() ) )->boot();
+			static function ( WP_Query $query ) use ( &$filters, &$requests ): void {
+				if ( ! $query->is_main_query() ) {
+					$filters?->count_for_newer_blocks( $query );
+
+					$request = $requests ? end( $requests ) : null;
+					$request?->search( $query );
+
+					return;
 				}
 
-				$request = $requests ? end( $requests ) : null;
-				$request?->search( $query );
+				// Another plugin can have the page made a second time, for other words or for something else.
+				$filters?->stop();
+				$filters = null;
+
+				if ( $query->get( 'wc_query' ) === 'product_query' && $query->get( 's' ) !== '' ) {
+					$filters = new ProductFilters( $query );
+					$filters->boot();
+				}
 			},
 			PHP_INT_MAX
 		);

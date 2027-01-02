@@ -394,6 +394,57 @@ it( 'filters and counts very many products where the host throws long statements
 	expect( $thrown_away )->toBe( array() );
 } )->with( array( 'words' => 'walnut chair', 'a phrase' => '"walnut chair"' ) )->with( array( 'and nothing is left' => '', 'and a remark is left' => '/* From [example.test/] */' ) );
 
+// WooCommerce's widget writes all terms of the attribute into its statement.
+it( 'counts for an attribute with very many terms where the host throws long statements away', function () {
+	[ $chairs, $table ] = furniture();
+	copy_products( array( ...$chairs, $table ), 8 );
+	update_option( 'woocommerce_attribute_lookup_enabled', 'no' );
+	$very_many = function ( array $query ): array {
+		$query['where'] .= ' AND terms.term_id NOT IN (' . implode( ',', range( 1_000_001, 1_001_700 ) ) . ')';
+		return $query;
+	};
+
+	[ , $thrown_away ] = without_long_selects(
+		function () use ( $very_many ) {
+			expect( results_page( '"walnut chair"' )->found_posts )->toBe( 768 );
+			with_filter( 'woocommerce_get_filtered_term_product_counts_query', $very_many, fn () => expect( widgets()['colors'] )->toBe( 'Blue (512) Red (512)' ), 1 );
+		}
+	);
+
+	expect( $thrown_away )->toBe( array() );
+} );
+
+it( 'counts for the last one when a page is made for two searches', function ( string $first, string $second, bool $is_same_query ) {
+	furniture();
+	results_page( $first, array( 'rating_filter' => '4,5' ) );
+	widgets();
+
+	if ( $is_same_query ) {
+		$_GET = array( 's' => wp_slash( $second ), 'post_type' => 'product' );
+		$GLOBALS['wp_the_query']->query( $_GET );
+	} else {
+		change_page( array( 's' => $second, 'post_type' => 'product' ) );
+	}
+
+	$chairs = array( 'colors' => 'Blue (2) Red (2)', 'brands' => 'Acme (2) Birchwood (1)', 'ratings' => '5 (1) 4 (2)', 'prices' => '20-40' );
+	expect( widgets() )->toBe( $chairs );
+	expect( blocks() )->toMatchArray( $chairs );
+	expect( older_blocks()['prices'] )->toBe( '20-40' );
+} )->with( array(
+	'phrases' => array( '"oak table"', '"walnut chair"' ),
+	'words'   => array( 'oak table', 'walnt chair' ),
+) )->with( array( 'each with a query of its own' => false, 'with the same query' => true ) );
+
+it( 'leaves other searches on a page with filters alone', function ( string $words ) {
+	furniture();
+	$table = array_map( intval( ... ), wp_list_pluck( results_page( $words )->posts, 'ID' ) );
+	expect( blocks()['prices'] )->toBe( '500-500' );
+	expect( $table )->toHaveCount( 1 );
+
+	expect( products( 'walrus', array( 'post__in' => $table, 'orderby' => 'relevance' ) ) )->toBe( array() );
+	expect( products( 'walrus', array( 's' => 'walrus', 'orderby' => 'relevance' ) + $GLOBALS['wp_query']->query_vars ) )->toBe( array() );
+} )->with( array( 'words' => 'oak table', 'a phrase' => '"oak table"' ) );
+
 it( 'changes nothing where Fast Site Search is turned off', function ( string $words, array $address ) {
 	furniture();
 	$address = array( 's' => $words, 'post_type' => 'product' ) + $address;

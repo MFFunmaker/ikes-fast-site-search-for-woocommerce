@@ -338,6 +338,16 @@ function read_again( Closure $work ): array {
  */
 function open_page( array $address, bool $with_this_plugin = true ): WP_Query {
 	new_shop_request( $with_this_plugin );
+
+	return change_page( $address );
+}
+
+/**
+ * The same, but in the request that was going on before.
+ *
+ * @param array<string, string> $address
+ */
+function change_page( array $address ): WP_Query {
 	WC_Query::reset_chosen_attributes();
 
 	$_GET                    = wp_slash( $address );
