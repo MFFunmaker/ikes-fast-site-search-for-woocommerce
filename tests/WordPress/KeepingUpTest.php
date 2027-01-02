@@ -35,6 +35,14 @@ function save_product( int $id, array $props ): void {
 	shop_request_ends();
 }
 
+/**
+ * Gives a custom field another name, as the box for custom fields in the editor can.
+ */
+function rename_custom_field( int $post_id, string $name, string $new_name ): void {
+	$id = $GLOBALS['wpdb']->get_var( $GLOBALS['wpdb']->prepare( "SELECT meta_id FROM {$GLOBALS['wpdb']->postmeta} WHERE post_id = %d AND meta_key = %s", $post_id, $name ) );
+	expect( update_metadata_by_mid( 'post', (int) $id, get_post_meta( $post_id, $name, true ), $new_name ) )->toBeTrue();
+}
+
 it( 'follows a variation that WooCommerce saves', function () {
 	[ $shirt, $crimson ] = a_shirt();
 	expect( products( 'quartz' ) )->toBe( array( $shirt ) );
@@ -65,15 +73,16 @@ it( 'follows a variation that something else writes to the database', function (
 	shop_request_ends();
 	expect( products( $words ) )->toBe( $is_found ? array( $shirt ) : array() );
 } )->with( array(
-	'another code'             => array( fn ( int $id ) => update_post_meta( $id, '_sku', 'bramble' ), 'bramble', true ),
-	'another barcode'          => array( fn ( int $id ) => update_post_meta( $id, '_global_unique_id', '9780201379624' ), '9780201379624', true ),
-	'another description'      => array( fn ( int $id ) => update_post_meta( $id, '_variation_description', 'Handwoven.' ), 'handwoven', true ),
-	'no code any more'         => array( fn ( int $id ) => delete_post_meta( $id, '_sku' ), 'quartz', false ),
-	'no price any more'        => array( fn ( int $id ) => update_post_meta( $id, '_price', '' ), 'quartz', false ),
-	'nothing as its price'     => array( fn ( int $id ) => update_post_meta( $id, '_price', null ), 'quartz', false ),
-	'it is turned off'         => array( fn ( int $id ) => wp_update_post( array( 'ID' => $id, 'post_status' => 'private' ) ), 'quartz', false ),
-	'it is in the trash'       => array( fn ( int $id ) => wp_trash_post( $id ), 'quartz', false ),
-	'it is deleted'            => array( fn ( int $id ) => wp_delete_post( $id, true ), 'quartz', false ),
+	'another code'              => array( fn ( int $id ) => update_post_meta( $id, '_sku', 'bramble' ), 'bramble', true ),
+	'another barcode'           => array( fn ( int $id ) => update_post_meta( $id, '_global_unique_id', '9780201379624' ), '9780201379624', true ),
+	'another description'       => array( fn ( int $id ) => update_post_meta( $id, '_variation_description', 'Handwoven.' ), 'handwoven', true ),
+	'no code any more'          => array( fn ( int $id ) => delete_post_meta( $id, '_sku' ), 'quartz', false ),
+	'another name for its code' => array( fn ( int $id ) => rename_custom_field( $id, '_sku', 'old_code' ), 'quartz', false ),
+	'no price any more'         => array( fn ( int $id ) => update_post_meta( $id, '_price', '' ), 'quartz', false ),
+	'nothing as its price'      => array( fn ( int $id ) => update_post_meta( $id, '_price', null ), 'quartz', false ),
+	'it is turned off'          => array( fn ( int $id ) => wp_update_post( array( 'ID' => $id, 'post_status' => 'private' ) ), 'quartz', false ),
+	'it is in the trash'        => array( fn ( int $id ) => wp_trash_post( $id ), 'quartz', false ),
+	'it is deleted'             => array( fn ( int $id ) => wp_delete_post( $id, true ), 'quartz', false ),
 ) );
 
 it( 'follows a variation to another product', function () {
@@ -122,15 +131,47 @@ it( 'follows a product that something else writes to the database', function ( C
 	shop_request_ends();
 	expect( products( $words ) )->toBe( $is_found ? array( $lamp ) : array() );
 } )->with( array(
-	'another barcode'            => array( fn ( int $id ) => update_post_meta( $id, '_global_unique_id', '9780201379624' ), '9780201379624', true ),
-	'no barcode any more'        => array( fn ( int $id ) => delete_post_meta( $id, '_global_unique_id' ), '4006381333931', false ),
-	'another attribute'          => array( fn ( int $id ) => update_post_meta( $id, '_product_attributes', array( 'finish' => array( 'name' => 'Finish', 'value' => 'Matte', 'is_visible' => 1, 'is_variation' => 0, 'is_taxonomy' => 0 ) ) ), 'matte', true ),
-	'its attributes are hidden'  => array( fn ( int $id ) => update_post_meta( $id, '_product_attributes', array_map( fn ( array $attribute ) => array( 'is_visible' => 0 ) + $attribute, get_post_meta( $id, '_product_attributes', true ) ) ), 'brass', false ),
-	'no attributes any more'     => array( fn ( int $id ) => delete_post_meta( $id, '_product_attributes' ), 'crimson', false ),
-	'one more term'              => array( fn ( int $id ) => wp_set_object_terms( $id, 'teal', 'pa_color', true ), 'teal', true ),
-	'no term any more'           => array( fn ( int $id ) => wp_set_object_terms( $id, array(), 'pa_color' ), 'crimson', false ),
-	'the attribute is deleted'   => array( fn () => wc_delete_attribute( wc_attribute_taxonomy_id_by_name( 'color' ) ), 'crimson', false ),
-	'it is hidden'               => array( fn ( int $id ) => wp_set_object_terms( $id, array( 'exclude-from-search', 'exclude-from-catalog' ), 'product_visibility' ), 'lamp', false ),
+	'another barcode'              => array( fn ( int $id ) => update_post_meta( $id, '_global_unique_id', '9780201379624' ), '9780201379624', true ),
+	'no barcode any more'          => array( fn ( int $id ) => delete_post_meta( $id, '_global_unique_id' ), '4006381333931', false ),
+	'another name for its barcode' => array( fn ( int $id ) => rename_custom_field( $id, '_global_unique_id', 'old_barcode' ), '4006381333931', false ),
+	'another attribute'            => array( fn ( int $id ) => update_post_meta( $id, '_product_attributes', array( 'finish' => array( 'name' => 'Finish', 'value' => 'Matte', 'is_visible' => 1, 'is_variation' => 0, 'is_taxonomy' => 0 ) ) ), 'matte', true ),
+	'its attributes are hidden'    => array( fn ( int $id ) => update_post_meta( $id, '_product_attributes', array_map( fn ( array $attribute ) => array( 'is_visible' => 0 ) + $attribute, get_post_meta( $id, '_product_attributes', true ) ) ), 'brass', false ),
+	'no attributes any more'       => array( fn ( int $id ) => delete_post_meta( $id, '_product_attributes' ), 'crimson', false ),
+	'one more term'                => array( fn ( int $id ) => wp_set_object_terms( $id, 'teal', 'pa_color', true ), 'teal', true ),
+	'no term any more'             => array( fn ( int $id ) => wp_set_object_terms( $id, array(), 'pa_color' ), 'crimson', false ),
+	'the attribute is deleted'     => array( fn () => wc_delete_attribute( wc_attribute_taxonomy_id_by_name( 'color' ) ), 'crimson', false ),
+	'it is hidden'                 => array( fn ( int $id ) => wp_set_object_terms( $id, array( 'exclude-from-search', 'exclude-from-catalog' ), 'product_visibility' ), 'lamp', false ),
+) );
+
+it( 'lets another plugin keep a custom field from getting another name', function () {
+	[ , $crimson ] = a_shirt();
+	$id            = (int) $GLOBALS['wpdb']->get_var( $GLOBALS['wpdb']->prepare( "SELECT meta_id FROM {$GLOBALS['wpdb']->postmeta} WHERE post_id = %d AND meta_key = '_sku'", $crimson ) );
+
+	with_filter( 'update_post_metadata_by_mid', '__return_false', fn () => expect( update_metadata_by_mid( 'post', $id, 'quartz', 'old_code' ) )->toBeFalse(), 1 );
+	expect( get_post_meta( $crimson, '_sku', true ) )->toBe( 'quartz' );
+} );
+
+it( 'follows a custom field that is deleted from all products at once', function ( string $key, string $words, bool $is_in_lamp ) {
+	[ $shirt ] = a_shirt();
+	$lamp      = a_product( 'Lamp', array( 'sku' => 'lamp-1', 'global_unique_id' => '9780201379624' ), array( 'Material' => array( 'Brass' ) ) );
+	$mug       = a_product( 'Mug' );
+	$with_it   = $is_in_lamp ? array( $shirt, $lamp ) : array( $shirt );
+	expect( products( $words ) )->toHaveCount( 1 );
+
+	// WordPress tells no post then, and takes the one of the page where it is asked for that.
+	$GLOBALS['post'] = get_post( $mug );
+	$queries         = $GLOBALS['wpdb']->num_queries;
+	expect( read_again( fn () => expect( delete_post_meta_by_key( $key ) )->toBeTrue() ) )->toEqualCanonicalizing( $with_it );
+	expect( $GLOBALS['wpdb']->num_queries - $queries )->toBeLessThan( 12 );
+	shop_request_ends();
+	expect( products( $words ) )->toBe( array() )->and( products( 'mug' ) )->toBe( array( $mug ) );
+} )->with( array(
+	'codes'                      => array( '_sku', 'quartz', false ),
+	'barcodes of variations'     => array( '_global_unique_id', '4006381333931', true ),
+	'barcodes of products'       => array( '_global_unique_id', '9780201379624', true ),
+	'descriptions of variations' => array( '_variation_description', 'embroidered', false ),
+	'prices'                     => array( '_price', 'quartz', false ),
+	'attributes'                 => array( '_product_attributes', 'brass', true ),
 ) );
 
 // WooCommerce 10.3 gives the IDs of the first site for all sites of a network that one program works on.
@@ -271,10 +312,34 @@ it( 'forgets a review that is gone', function ( Closure $remove ) {
 	shop_request_ends();
 	expect( products( 'flickers' ) )->toBe( array() );
 } )->with( array(
-	'deleted'  => fn ( int $id ) => wp_delete_comment( $id, true ),
-	'trashed'  => fn ( int $id ) => wp_trash_comment( $id ),
-	'spam'     => fn ( int $id ) => wp_spam_comment( $id ),
+	'deleted'                      => fn ( int $id ) => wp_delete_comment( $id, true ),
+	'trashed'                      => fn ( int $id ) => wp_trash_comment( $id ),
+	'spam'                         => fn ( int $id ) => wp_spam_comment( $id ),
+	'an answer to another one now' => fn ( int $id ) => wp_update_comment( array( 'comment_ID' => $id, 'comment_parent' => 999999 ) ),
+	'a note now'                   => fn ( int $id ) => wp_update_comment( array( 'comment_ID' => $id, 'comment_type' => 'note' ) ),
 ) );
+
+it( 'follows a review to another product', function ( array $more ) {
+	$lamp   = a_product( 'Lamp' );
+	$chair  = a_product( 'Chair' );
+	$review = a_review( $lamp, 'Flickers.' );
+	expect( products( 'flickers' ) )->toBe( array( $lamp ) );
+
+	expect( read_again( fn () => wp_update_comment( array( 'comment_ID' => $review, 'comment_post_ID' => $chair ) + $more ) ) )->toBe( array( $lamp, $chair ) );
+	shop_request_ends();
+	expect( products( 'flickers' ) )->toBe( $more ? array() : array( $chair ) );
+} )->with( array( 'as it is' => array( array() ), 'to wait there' => array( array( 'comment_approved' => 0 ) ) ) );
+
+it( 'lets another plugin change a review or keep it from being changed', function () {
+	$lamp   = a_product( 'Lamp' );
+	$review = a_review( $lamp, 'Flickers.' );
+
+	with_filter( 'wp_update_comment_data', fn () => new WP_Error( 'no', 'No.' ), fn () => expect( wp_update_comment( array( 'comment_ID' => $review, 'comment_content' => 'Glows.' ), true ) )->toBeInstanceOf( WP_Error::class ), 1 );
+	expect( get_comment( $review )->comment_content )->toBe( 'Flickers.' );
+
+	with_filter( 'wp_update_comment_data', fn ( array $data ) => array( 'comment_content' => 'Shines.' ) + $data, fn () => wp_update_comment( array( 'comment_ID' => $review, 'comment_content' => 'Glows.' ) ), 1 );
+	expect( get_comment( $review )->comment_content )->toBe( 'Shines.' );
+} );
 
 it( 'reads a product that gets many reviews once an hour', function () {
 	$lamp   = a_product( 'Lamp' );

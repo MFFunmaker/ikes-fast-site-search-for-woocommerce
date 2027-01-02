@@ -38,6 +38,24 @@ final readonly class ProductTexts {
 	}
 
 	/**
+	 * @param bool $is_of_products Whether it also matters when products have it themselves, and not only their variations.
+	 *
+	 * @return list<int> The products for which the index has this custom field.
+	 */
+	public static function with_custom_field( string $key, bool $is_of_products ): array {
+		global $wpdb;
+
+		$products = self::rows(
+			"SELECT DISTINCT IF( p.post_type = 'product', p.ID, p.post_parent ) AS id FROM %i m JOIN %i p ON p.ID = m.post_id
+			WHERE m.meta_key = %s AND m.meta_value <> ''
+			AND ( ( p.post_type = 'product_variation' AND p.post_status = 'publish' ) OR ( p.post_type = 'product' AND %d ) )",
+			array( $wpdb->postmeta, $wpdb->posts, $key, (int) $is_of_products )
+		);
+
+		return array_map( intval( ... ), array_column( $products, 'id' ) );
+	}
+
+	/**
 	 * @param list<int> $post_ids
 	 *
 	 * @return list<int> Without the products that are hidden from searches.

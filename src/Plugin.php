@@ -147,7 +147,28 @@ final readonly class Plugin {
 
 		self::on( 'added_post_meta', static fn ( mixed $id, mixed $post_id, mixed $key, mixed $value ) => $custom_field( $post_id, $key, true, $value ) );
 		self::on( 'update_post_meta', static fn ( mixed $id, mixed $post_id, mixed $key, mixed $value ) => $custom_field( $post_id, $key, false, $value ) );
-		self::on( 'delete_post_meta', static fn ( mixed $ids, mixed $post_id, mixed $key ) => $custom_field( $post_id, $key, false, '' ) );
+		self::on(
+			'delete_post_meta',
+			static function ( mixed $ids, mixed $post_id, mixed $key ) use ( $changes, $custom_field ): void {
+				// delete_post_meta_by_key() deletes it from all posts at once, and tells none.
+				if ( (int) $post_id === 0 && in_array( $key, self::CUSTOM_FIELDS, true ) ) {
+					$changes()->custom_field_goes( $key );
+				} else {
+					$custom_field( $post_id, $key, false, '' );
+				}
+			}
+		);
+		self::on(
+			'update_post_metadata_by_mid',
+			static function ( mixed $check, int $id, mixed $value, mixed $new_key ) use ( $custom_field ): void {
+				// It may get another name. After that, WordPress tells only the new one.
+				$meta = is_string( $new_key ) ? get_metadata_by_mid( 'post', $id ) : false;
+
+				if ( $meta && $meta->meta_key !== $new_key ) {
+					$custom_field( $meta->post_id, $meta->meta_key, false, '' );
+				}
+			}
+		);
 
 		self::on(
 			'post_updated',
@@ -196,6 +217,18 @@ final readonly class Plugin {
 					$changes()->review_appears( (int) $comment->comment_post_ID );
 				} elseif ( $before === 'approved' ) {
 					$changes()->review_goes( (int) $comment->comment_post_ID );
+				}
+			}
+		);
+		self::on(
+			'wp_update_comment_data',
+			static function ( mixed $data, array $comment ) use ( $changes ): void {
+				// It may go to another product, or become an answer. After that, WordPress tells only what it is then.
+				$before = get_comment( (int) $comment['comment_ID'] );
+				$after  = is_array( $data ) ? new WP_Comment( (object) $data ) : $before;
+
+				if ( $before?->comment_approved === '1' && self::is_review( $before ) && ! ( self::is_review( $after ) && (int) $after->comment_post_ID === (int) $before->comment_post_ID ) ) {
+					$changes()->review_goes( (int) $before->comment_post_ID );
 				}
 			}
 		);
@@ -364,17 +397,20 @@ final readonly class Plugin {
 	}
 
 	/**
-	 * Listens for a change. If something goes wrong then, the request that makes the change still goes on.
+	 * Listens for a change. If something goes wrong then, the request that makes the change still goes on. Some hooks are
+	 * filters, and get back what they gave.
 	 */
 	private static function on( string $hook, Closure $listener ): void {
-		add_action(
+		add_filter(
 			$hook,
-			static function ( mixed ...$args ) use ( $listener ): void {
+			static function ( mixed ...$args ) use ( $listener ): mixed {
 				try {
 					$listener( ...$args );
 				} catch ( Throwable $error ) {
 					wp_trigger_error( __CLASS__, $error->getMessage(), E_USER_WARNING );
 				}
+
+				return $args[0] ?? null;
 			},
 			10,
 			4

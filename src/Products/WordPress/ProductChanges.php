@@ -45,6 +45,13 @@ final class ProductChanges {
 	}
 
 	/**
+	 * A custom field is deleted from all posts at once.
+	 */
+	public function custom_field_goes( string $key ): void {
+		$this->read_again( ProductTexts::with_custom_field( $key, in_array( $key, self::OF_PRODUCTS, true ) ) );
+	}
+
+	/**
 	 * An attribute of the shop gets another slug. WooCommerce writes the data of all products that have it again after this.
 	 */
 	public function attribute_slug( string $before, string $after ): void {
